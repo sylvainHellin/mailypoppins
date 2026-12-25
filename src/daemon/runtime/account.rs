@@ -269,6 +269,9 @@ pub struct DrainOutcome {
     /// queued, and the drainer tries again rather than counting the drain as
     /// clean.
     pub busy: bool,
+    /// Whether the drain fetched a message back whose delete the server had
+    /// refused, in this drain or an earlier one.
+    pub restored: bool,
 }
 
 /// What a hook is told about the slot it is filling.
@@ -339,6 +342,10 @@ pub(super) struct TickReport {
     /// the next pass resumes past, and `sync` above is only set on success.
     /// [`TickReport::reset`] leaves it alone, so nothing pushed is dropped.
     observations: ObservationSink,
+    /// The mailboxes a mutation drain fetched a refused delete's message back
+    /// into. [`TickReport::reset`] leaves them: whoever takes them next, a
+    /// tick or a drain between two of its slices, publishes them.
+    restored: Arc<Mutex<Vec<String>>>,
 }
 
 impl TickReport {
@@ -1335,11 +1342,13 @@ impl AccountRuntime {
         let mutations = (self.hooks.mutations)(context(Phase::DrainMutations)).await;
         let busy = self.report.busy.swap(false, Ordering::SeqCst);
         let (_, failed_mutations) = self.report.take();
+        let restored = !std::mem::take(&mut *lock(&self.report.restored)).is_empty();
         DrainOutcome {
             ran: true,
             status: format!("{outbox}{mutations}"),
             failed_mutations,
             busy,
+            restored,
         }
     }
 
@@ -1413,6 +1422,9 @@ impl AccountRuntime {
         // From the report's sink, not the result's: a failed body hands no
         // result over, and the rows it committed are in the sink all the same.
         let contacts = self.index_contacts(self.report.observations.take()).await;
+        for mailbox in std::mem::take(&mut *lock(&self.report.restored)) {
+            self.report.observations.push_reset(&mailbox);
+        }
         let listed = self.report.observations.take_listed();
         // A failed body owes nothing: whatever failed (the network, the
         // ceiling, a refused token) is what an immediate retry would hit again,
@@ -1709,7 +1721,11 @@ fn mutations_hook(cfg: Arc<AccountConfig>, report: TickReport, watch: DraftWatch
                     report.mark_busy();
                     String::new()
                 }
-                Ok(crate::pending_ops::Resume::Drained(drained)) if drained.failed > 0 => {
+                Ok(crate::pending_ops::Resume::Drained(drained)) => {
+                    lock(&report.restored).extend(drained.restored);
+                    if drained.failed == 0 {
+                        return String::new();
+                    }
                     // Added rather than stored: a tick drains twice, and the
                     // outcome reports what the whole tick rolled back.
                     report
@@ -3451,6 +3467,7 @@ mod tests {
                 status: "; 2 mutation(s) failed".to_string(),
                 failed_mutations: 2,
                 busy: false,
+                restored: false,
             }
         );
         assert_eq!(

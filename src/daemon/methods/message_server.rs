@@ -92,6 +92,7 @@ use mp_protocol::RpcError;
 use crate::config::{AccountConfig, AuthMethod};
 use crate::daemon::state::events::Event;
 use crate::daemon::state::{CanonicalState, Change};
+use crate::ops::{Fetched, FetchedCopy};
 use crate::parse::resolve_date;
 use crate::parse::FetchedEmail;
 use crate::selector::Selector;
@@ -219,6 +220,13 @@ struct FetchRequest {
     secrets: crate::secrets::SecretsBackendKind,
 }
 
+impl FetchRequest {
+    /// The folder a server is asked for: the listed Graph id, else the name.
+    fn server_folder(&self) -> &str {
+        self.folder_id.as_deref().unwrap_or(&self.server_name)
+    }
+}
+
 /// Validate one fetch.
 ///
 /// The address is the one a server-only hit has in hand: the account, the
@@ -321,7 +329,8 @@ async fn run_fetch(request: FetchRequest, handle: OperationHandle, canonical: Ar
 /// delete op named (`copy`), resolved on the server as the op's executor
 /// resolved it ([`crate::imap_client::fetch_resolved_copy`]) and ingested
 /// under the UID the server holds it at, for a caller that is no operation.
-/// Logs what it came to.
+/// Logs what it came to. A fetch that failed is the `Err`, which the caller
+/// leaves to the queue ([`crate::pending_ops::owe_restore`]).
 ///
 /// The row is judged present by its mailbox and UID, not by its Message-ID
 /// across the account as `message.fetch` judges a search hit: the same
@@ -338,30 +347,26 @@ pub(crate) async fn restore_deleted_row(
     message_id: &str,
     copy: Option<&crate::ops::ServerCopy>,
     canonical: &Arc<CanonicalState>,
-) {
+) -> Result<(), RpcError> {
     let params = json!({"account": account, "mailbox": mailbox, "message_id": message_id});
-    match restore(snapshot, &params, uid, copy, canonical).await {
-        Ok(Restored::Row(selector)) => {
+    match restore(snapshot, &params, uid, copy, canonical).await? {
+        Restored::Row(selector) => {
             log::info!("[mutation] {selector} is back in the store from the server")
         }
-        Ok(Restored::Present) => log::info!(
+        Restored::Present => log::info!(
             "[mutation] {account}/{mailbox} UID {uid} is in the store; nothing to restore"
         ),
-        Ok(Restored::NotOnServer) => log::warn!(
+        Restored::NotOnServer => log::warn!(
             "[mutation] the server holds no copy of {message_id} in {account}/{mailbox} any \
              more, though it refused the delete; nothing to restore"
         ),
-        Ok(Restored::Unsettled) => log::warn!(
+        Restored::Unsettled => log::warn!(
             "[mutation] {account}/{mailbox} holds copies of {message_id} that cannot be told \
              apart from the deleted one; none is restored, and a sync that lists the mailbox \
              brings back what the server holds"
         ),
-        Err(e) => log::warn!(
-            "[mutation] could not fetch {message_id} of {account}/{mailbox} back from the \
-             server; a sync that lists the mailbox brings back what the server holds: {}",
-            e.message
-        ),
     }
+    Ok(())
 }
 
 /// What [`restore`] came to.
@@ -403,49 +408,23 @@ async fn restore(
         return Ok(Restored::Present);
     }
     super::open_secrets(&name, request.secrets)?;
-    let (uid, raw, email, threading) = if request.account.auth_method == AuthMethod::Graph {
-        // A Graph row's UID is the hash of its Message-ID, so the copy the
-        // Message-ID names is the one deleted.
-        let f = graph_fetch(&request)
-            .await
-            .map_err(|e| super::server_error(&name, &e))?;
-        (f.uid, f.raw, f.email, f.threading)
-    } else {
-        let imap = crate::config::ImapConfig::load(&request.account)
-            .map_err(|e| super::server_error(&name, &e))?;
-        let found = crate::imap_client::fetch_resolved_copy(
-            &imap,
-            &request.server_name,
-            &request.message_id,
-            copy,
-        )
+    let backend = crate::ops::Backend::resolve(&request.account)
+        .map_err(|e| super::server_error(&name, &e))?;
+    let folder = match &backend {
+        crate::ops::Backend::Graph(_) => request.server_folder(),
+        crate::ops::Backend::Imap(_) => &request.server_name,
+    };
+    let found = crate::ops::fetch_copy(&backend, folder, &request.message_id, copy)
         .await
         .map_err(|e| super::server_error(&name, &e))?;
-        match found {
-            crate::imap_client::ResolvedCopy::Found {
-                uid,
-                raw,
-                email,
-                conversation_id,
-            } => (
-                i64::from(uid),
-                Some(raw),
-                *email,
-                crate::ingest::ThreadHints::conversation(conversation_id.as_deref()),
-            ),
-            crate::imap_client::ResolvedCopy::Gone => return Ok(Restored::NotOnServer),
-            crate::imap_client::ResolvedCopy::Unsettled => return Ok(Restored::Unsettled),
-        }
+    let fetched = match found {
+        FetchedCopy::Found(fetched) => fetched,
+        FetchedCopy::Gone => return Ok(Restored::NotOnServer),
+        FetchedCopy::Unsettled => return Ok(Restored::Unsettled),
     };
-    if twins.contains(&uid) {
+    if twins.contains(&fetched.uid) {
         return Ok(Restored::Present);
     }
-    let fetched = Fetched {
-        uid,
-        raw,
-        email,
-        threading,
-    };
     land_restored(&store, &name, &request.mailbox, &fetched, &twins, canonical)
 }
 
@@ -606,18 +585,6 @@ fn held_row(account: &str, message_id: &str) -> Result<Option<Value>, RpcError> 
     })))
 }
 
-/// One message a server handed `message.fetch`, as ingest takes it.
-struct Fetched {
-    uid: i64,
-    /// The RFC822 bytes, which IMAP has and Graph does not.
-    raw: Option<Vec<u8>>,
-    email: FetchedEmail,
-    /// The threading signals the raw bytes do not carry: the Graph hit's
-    /// `In-Reply-To`, `References` and `conversationId` (PERSO-147), a Gmail
-    /// message's thread id (PERSO-211).
-    threading: Option<crate::ingest::ThreadHints>,
-}
-
 /// The uid, the raw bytes and the parsed message one IMAP server holds under
 /// `message_id`, and the thread id a Gmail server files it under.
 async fn imap_fetch(request: &FetchRequest) -> anyhow::Result<Fetched> {
@@ -641,37 +608,12 @@ async fn imap_fetch(request: &FetchRequest) -> anyhow::Result<Fetched> {
     })
 }
 
-/// The same, over Graph, which carries the whole payload already and keys the
-/// row by the synthetic uid ingest derives from the Message-ID.
-///
-/// The lookup asks for the threading signals the sync download asks for
-/// (PERSO-147), so the row threads at ingest and reads as asked; without them
-/// it would root its own thread and the next sync's re-thread would list its
-/// whole folder to settle this one row.
+/// The same, over Graph ([`crate::ops::fetch_graph_copy`]).
 async fn graph_fetch(request: &FetchRequest) -> anyhow::Result<Fetched> {
-    let folder = request
-        .folder_id
-        .clone()
-        .unwrap_or_else(|| request.server_name.clone());
     let config = crate::config::GraphConfig::load(&request.account)?;
-    let client = crate::graph::GraphClient::new_async(&config).await?;
-    let query = crate::search::Query {
-        message_id: Some(request.message_id.clone()),
-        ..Default::default()
-    };
-    let found = client
-        .search_messages_threaded(&query, Some(&folder), 1)
-        .await?;
-    let hit = found
-        .into_iter()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("the server no longer has that message"))?;
-    Ok(Fetched {
-        uid: crate::ingest::graph_uid(&request.message_id),
-        raw: None,
-        email: hit.email,
-        threading: Some(hit.threading),
-    })
+    crate::ops::fetch_graph_copy(&config, request.server_folder(), &request.message_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("the server no longer has that message"))
 }
 
 /// Ingest one fetched message, answering the row it landed as, its selector,

@@ -1996,9 +1996,8 @@ pub(super) fn archive_msgs(
 /// Delete one or many messages (`MSG-02`): the store rows go and the owed
 /// server deletes are queued with them (#0039).
 ///
-/// The rows are removed rather than tombstoned, so a refused server delete is
-/// answered by the next sync refetching the message; the drain surfaces the
-/// refusal (see [`crate::pending_ops`]).
+/// The rows are removed rather than tombstoned, so after a refused server
+/// delete the drain fetches the message back and surfaces the refusal (see [`crate::pending_ops`]).
 fn delete_msgs(app: &mut App, commands: &dyn Queries, msgs: Vec<MessageRef>, batch: bool) {
     let account = app.account_config.name.clone();
     let touched_invite = any_invite(app, &msgs);

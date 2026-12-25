@@ -430,6 +430,95 @@ impl Backend {
     }
 }
 
+/// One message a server handed over whole, as ingest takes it.
+#[derive(Debug)]
+pub struct Fetched {
+    pub uid: i64,
+    /// The RFC822 bytes, which IMAP has and Graph does not.
+    pub raw: Option<Vec<u8>>,
+    pub email: crate::parse::FetchedEmail,
+    /// The threading signals the raw bytes do not carry: the Graph hit's
+    /// `In-Reply-To`, `References` and `conversationId` (PERSO-147), a Gmail
+    /// message's thread id (PERSO-211).
+    pub threading: Option<crate::ingest::ThreadHints>,
+}
+
+/// What [`fetch_copy`] found of the copy a delete took out of the store.
+#[derive(Debug)]
+pub enum FetchedCopy {
+    Found(Box<Fetched>),
+    /// The folder holds no copy under the `Message-ID`.
+    Gone,
+    /// The folder holds copies that cannot be told apart from the deleted one.
+    Unsettled,
+}
+
+/// Fetch the copy of `message_id` in the server folder `folder` that a refused
+/// delete was aimed at (PERSO-210), resolved on IMAP as the delete resolved it
+/// ([`crate::imap_client::fetch_resolved_copy`]). A Graph row's UID is the hash
+/// of its Message-ID, so there the copy the Message-ID names is the one.
+pub async fn fetch_copy(
+    backend: &Backend,
+    folder: &str,
+    message_id: &str,
+    copy: Option<&ServerCopy>,
+) -> Result<FetchedCopy> {
+    use crate::imap_client::ResolvedCopy;
+    let config = match backend {
+        Backend::Graph(config) => {
+            let hit = fetch_graph_copy(config, folder, message_id).await?;
+            return Ok(hit.map_or(FetchedCopy::Gone, |hit| FetchedCopy::Found(Box::new(hit))));
+        }
+        Backend::Imap(config) => config,
+    };
+    Ok(
+        match crate::imap_client::fetch_resolved_copy(config, folder, message_id, copy).await? {
+            ResolvedCopy::Found {
+                uid,
+                raw,
+                email,
+                conversation_id,
+            } => FetchedCopy::Found(Box::new(Fetched {
+                uid: i64::from(uid),
+                raw: Some(raw),
+                email: *email,
+                threading: crate::ingest::ThreadHints::conversation(conversation_id.as_deref()),
+            })),
+            ResolvedCopy::Gone => FetchedCopy::Gone,
+            ResolvedCopy::Unsettled => FetchedCopy::Unsettled,
+        },
+    )
+}
+
+/// The message `message_id` in the Graph folder `folder` (an id or a name),
+/// whole, `None` when the folder holds none. Graph keys the row by the
+/// synthetic uid ingest derives from the Message-ID.
+///
+/// The lookup asks for the threading signals the sync download asks for
+/// (PERSO-147), so the row threads at ingest and reads as asked; without them
+/// it would root its own thread and the next sync's re-thread would list its
+/// whole folder to settle this one row.
+pub async fn fetch_graph_copy(
+    config: &GraphConfig,
+    folder: &str,
+    message_id: &str,
+) -> Result<Option<Fetched>> {
+    let client = crate::graph::GraphClient::new_async(config).await?;
+    let query = crate::search::Query {
+        message_id: Some(message_id.to_string()),
+        ..Default::default()
+    };
+    let found = client
+        .search_messages_threaded(&query, Some(folder), 1)
+        .await?;
+    Ok(found.into_iter().next().map(|hit| Fetched {
+        uid: crate::ingest::graph_uid(message_id),
+        raw: None,
+        email: hit.email,
+        threading: Some(hit.threading),
+    }))
+}
+
 /// Run a single op against `backend`. The durable queue drains one row at a
 /// time, so it uses this rather than the batch form (#0039).
 pub async fn run_op(backend: &Backend, op: &ServerOp) -> Result<()> {

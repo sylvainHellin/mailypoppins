@@ -766,8 +766,8 @@ async fn run_pass_to_end(
     // Counted from before the pass commits a row until its patches are
     // published (D3g).
     let change = super::super::list_patch::begin(&canonical, &request.account.name);
-    let head = || drain(&request, &handle, &failed_mutations, false);
-    let tail = || drain(&request, &handle, &failed_mutations, true);
+    let head = || drain(&request, &handle, &failed_mutations, &observations, false);
+    let tail = || drain(&request, &handle, &failed_mutations, &observations, true);
     let (_status, result) = run_tick_with_drains(
         head,
         || async {
@@ -995,6 +995,7 @@ async fn drain(
     request: &PassRequest,
     handle: &OperationHandle,
     failed_mutations: &AtomicU64,
+    observations: &ObservationSink,
     tail: bool,
 ) -> String {
     let (outbox, mutations) = if tail {
@@ -1041,6 +1042,11 @@ async fn drain(
         .await
         .and_then(|inner| inner)
     };
+    if let Ok(Some(ops)) = &ops {
+        for mailbox in &ops.restored {
+            observations.push_reset(mailbox);
+        }
+    }
     let (done, total, message) = match ops {
         Ok(Some(ops)) if ops.completed > 0 || ops.failed > 0 => {
             failed_mutations.fetch_add(ops.failed as u64, Ordering::SeqCst);

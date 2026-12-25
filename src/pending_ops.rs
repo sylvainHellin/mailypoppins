@@ -74,10 +74,9 @@
 //!   note, so there is nothing to retain.
 //! - `failed`: the op was refused past its retry budget. The row is kept so the
 //!   failure is visible, and the local state is rolled back to the server's:
-//!   a moved row goes home, a flag toggle is undone. A delete has nothing to
-//!   restore (the row is gone), so it converges when the next sync refetches the
-//!   UID the server never dropped, which is the same answer
-//!   [`crate::store::write`] already gives.
+//!   a moved row goes home, a flag toggle is undone. A delete dropped its
+//!   row, so the drain fetches the message back from the server that kept it,
+//!   and tries again on a later pass while the server does not answer.
 //!
 //! ## Addressing
 //!
@@ -102,7 +101,7 @@
 //! since the last sync, which a delete counts as done and a move reports as
 //! an error and rolls back, since where the message went is unknown.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
@@ -114,7 +113,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::config::AccountConfig;
-use crate::ops::{run_op, Backend, ServerOp};
+use crate::ops::{run_op, Backend, FetchedCopy, ServerOp};
 use crate::outbox::{backoff_secs, unix_now};
 use crate::store::write::MutatedRow;
 use crate::store::{BlobStore, Store};
@@ -275,8 +274,8 @@ pub enum Rollback {
     Flags { id: i64, flags: String },
     /// Nothing to undo. Two cases:
     ///
-    /// - a delete cannot be restored: the row is gone and the server still
-    ///   holds the message, so the next sync refetches it;
+    /// - a delete dropped its row with its blobs, and the server still holds
+    ///   the message, so it is fetched back ([`PendingOp::deleted`]);
     /// - the post-send answered/forwarded bit (#0076) must **not** be undone.
     ///   It records something that actually happened, the user's reply left the
     ///   building, and no server refusal makes that untrue. Rolling it back
@@ -296,6 +295,30 @@ struct Payload {
     /// recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+    /// [`PendingOp::deleted`]; absent from the rows queued before it was
+    /// recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deleted: Option<Deleted>,
+}
+
+/// Where the row a delete dropped stood, and the server copy that brings it
+/// back when the server refuses the delete for good.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deleted {
+    /// The store mailbox and UID of the dropped row.
+    pub mailbox: String,
+    pub uid: i64,
+    /// The server folder that holds the message.
+    pub server_mailbox: String,
+    /// The copy in it the delete was aimed at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<crate::ops::ServerCopy>,
+    /// How many fetches the server failed to answer, and when the next one is
+    /// due.
+    #[serde(default)]
+    tries: i64,
+    #[serde(default)]
+    next_try: i64,
 }
 
 /// One decoded `pending_ops` row.
@@ -318,6 +341,11 @@ pub struct PendingOp {
     /// `None` for an op with no target and for one queued before it was
     /// recorded.
     pub message: Option<String>,
+    /// The row a delete dropped. On a `failed` delete it says that the message
+    /// is still to be fetched back from the server ([`restore_deleted`]),
+    /// which clears it. `None` for every other op, and for a delete queued
+    /// before it was recorded.
+    pub deleted: Option<Deleted>,
 }
 
 impl PendingOp {
@@ -373,6 +401,7 @@ pub fn enqueue(
         account,
         target_message_id,
         message: message.as_deref(),
+        dropped: None,
     };
     insert(conn, op_row, op, rollback, STATE_QUEUED)
 }
@@ -384,6 +413,8 @@ struct OpRow<'a> {
     account: &'a str,
     target_message_id: Option<i64>,
     message: Option<&'a str>,
+    /// The coordinates of the row a delete dropped with its op.
+    dropped: Option<&'a MutatedRow>,
 }
 
 impl<'a> OpRow<'a> {
@@ -393,6 +424,7 @@ impl<'a> OpRow<'a> {
             account,
             target_message_id: Some(previous.id),
             message: Some(&previous.message_id),
+            dropped: None,
         }
     }
 }
@@ -485,11 +517,31 @@ fn insert(
         account,
         target_message_id,
         message,
+        dropped,
     } = row;
+    let deleted = match (op, dropped) {
+        (
+            ServerOp::Delete {
+                source_mailbox,
+                copy,
+                ..
+            },
+            Some(dropped),
+        ) => Some(Deleted {
+            mailbox: dropped.mailbox.clone(),
+            uid: dropped.uid,
+            server_mailbox: source_mailbox.clone(),
+            copy: copy.clone(),
+            tries: 0,
+            next_try: 0,
+        }),
+        _ => None,
+    };
     let payload = serde_json::to_string(&Payload {
         op: op.clone(),
         rollback: rollback.clone(),
         message: message.map(str::to_string),
+        deleted,
     })
     .context("encoding the pending op payload")?;
     let now = unix_now();
@@ -585,7 +637,10 @@ pub fn apply_delete<'a>(
     }
     let op_id = insert(
         &tx,
-        OpRow::of(account, &previous),
+        OpRow {
+            dropped: Some(&previous),
+            ..OpRow::of(account, &previous)
+        },
         &op,
         &Rollback::None,
         state,
@@ -694,6 +749,7 @@ pub fn apply_flag_change(
         account,
         target_message_id: Some(id),
         message: Some(&message),
+        dropped: None,
     };
     let op_id = insert(&tx, op_row, &op, &Rollback::Flags { id, flags: old }, state)?;
     tx.commit()
@@ -929,6 +985,7 @@ fn rewrite_queued(store: &Store, row: &PendingOp, op: &ServerOp) -> Result<()> {
         op: op.clone(),
         rollback: row.rollback.clone(),
         message: row.message.clone(),
+        deleted: row.deleted.clone(),
     })
     .context("encoding the pending op payload")?;
     store
@@ -1081,6 +1138,7 @@ fn row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<PendingOp> {
         created: row.get(8).unwrap_or(0),
         updated: row.get(9).unwrap_or(0),
         message: decoded.message,
+        deleted: decoded.deleted,
     })
 }
 
@@ -1146,6 +1204,22 @@ pub trait OpExecutor {
             ))
         }
     }
+
+    /// Fetch back the copy of `message_id` that a delete the server refused
+    /// for good had dropped from the store ([`restore_deleted`]).
+    fn fetch_deleted(
+        &mut self,
+        message_id: &str,
+        deleted: &Deleted,
+    ) -> impl Future<Output = Result<FetchedCopy>> {
+        let folder = deleted.server_mailbox.clone();
+        let message_id = message_id.to_string();
+        async move {
+            Err(anyhow::anyhow!(
+                "this executor fetches no message ({message_id} of {folder})"
+            ))
+        }
+    }
 }
 
 /// The executor an account's queue drains with: its backend for the message
@@ -1169,6 +1243,10 @@ impl AccountExecutor {
 impl OpExecutor for AccountExecutor {
     async fn execute(&mut self, op: &ServerOp) -> Result<()> {
         run_op(&self.backend, op).await
+    }
+
+    async fn fetch_deleted(&mut self, message_id: &str, deleted: &Deleted) -> Result<FetchedCopy> {
+        self.backend.fetch_deleted(message_id, deleted).await
     }
 
     async fn execute_draft(&mut self, store: &Store, op: &ServerOp) -> Result<()> {
@@ -1201,10 +1279,15 @@ impl OpExecutor for Backend {
     async fn execute(&mut self, op: &ServerOp) -> Result<()> {
         run_op(self, op).await
     }
+
+    async fn fetch_deleted(&mut self, message_id: &str, deleted: &Deleted) -> Result<FetchedCopy> {
+        let folder = &deleted.server_mailbox;
+        crate::ops::fetch_copy(self, folder, message_id, deleted.copy.as_ref()).await
+    }
 }
 
 /// What one [`drain`] pass did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DrainResult {
     /// Rows whose op succeeded and were retired.
     pub completed: usize,
@@ -1214,6 +1297,9 @@ pub struct DrainResult {
     /// retryable failure short of the budget, or held behind an older op
     /// still owed on the same message).
     pub still_open: usize,
+    /// The store mailboxes a refused delete's message was fetched back into
+    /// this pass ([`restore_deleted`]).
+    pub restored: Vec<String>,
 }
 
 /// Drive every `queued` row for `account` towards done or failed.
@@ -1422,7 +1508,164 @@ pub(crate) async fn drain<E: OpExecutor>(
             }
         }
     }
+    if unreached.is_none() {
+        result.restored = restore_deleted(store, blobs, account, exec, now).await;
+    }
     Ok(result)
+}
+
+/// The refused deletes of `account` whose message is still missing from the
+/// store and due at `now` to be fetched back, oldest first.
+fn deletes_to_restore(store: &Store, account: &str, now: i64) -> Result<Vec<PendingOp>> {
+    let mut failed = rows_in_state(store, account, STATE_FAILED)?;
+    failed.retain(|row| row.deleted.as_ref().is_some_and(|d| d.next_try <= now));
+    Ok(failed)
+}
+
+/// Fetch back every message whose delete the server refused for good, and
+/// answer the store mailboxes that got one.
+///
+/// The delete dropped the row with its blobs, and a sync alone does not bring
+/// the message back: it did not change on the server, so a Graph quick pass is
+/// never told of it, and an IMAP one reads only the newest UIDs. The need is on
+/// the parked row ([`PendingOp::deleted`]), so a fetch the server did not
+/// answer is tried again by a later drain, after a restart too.
+///
+/// It is settled once the message is back, by this fetch or by a sync before
+/// it, and when the server has no copy or none that can be told from the
+/// deleted one, as for a delete whose caller waited (PERSO-210).
+async fn restore_deleted<E: OpExecutor>(
+    store: &Store,
+    blobs: &BlobStore,
+    account: &str,
+    exec: &mut E,
+    now: i64,
+) -> Vec<String> {
+    let owed = deletes_to_restore(store, account, now).unwrap_or_else(|e| {
+        warn!("[pending_ops] could not list the refused deletes of {account}: {e:#}");
+        Vec::new()
+    });
+    let mut restored = Vec::new();
+    for row in owed {
+        let (ServerOp::Delete { message_id, .. }, Some(deleted)) = (&row.op, &row.deleted) else {
+            continue;
+        };
+        let left = match fetch_back(store, blobs, account, exec, message_id, deleted).await {
+            Ok(back) => {
+                if back {
+                    restored.push(deleted.mailbox.clone());
+                }
+                None
+            }
+            Err(e) => {
+                warn!(
+                    "[pending_ops] could not fetch {message_id} back after its refused delete \
+                     (op {}): {e:#}",
+                    row.id
+                );
+                if crate::ops::Unreached::is_in(&e)
+                    || crate::login_gate::login_rejected(&e).is_some()
+                {
+                    break;
+                }
+                let tries = deleted.tries + 1;
+                Some(Deleted {
+                    tries,
+                    next_try: now + backoff_secs(tries),
+                    ..deleted.clone()
+                })
+            }
+        };
+        if let Err(e) = rewrite_deleted(store.conn(), &row, left) {
+            warn!(
+                "[pending_ops] could not settle the restore of op {}: {e:#}",
+                row.id
+            );
+        }
+    }
+    restored
+}
+
+/// [`restore_deleted`] of one message: whether it is back by this fetch.
+async fn fetch_back<E: OpExecutor>(
+    store: &Store,
+    blobs: &BlobStore,
+    account: &str,
+    exec: &mut E,
+    message_id: &str,
+    deleted: &Deleted,
+) -> Result<bool> {
+    let twins: HashSet<i64> = crate::store::read::find_by_message_id(store, account, message_id)?
+        .iter()
+        .filter(|row| row.mailbox == deleted.mailbox)
+        .map(|row| row.uid)
+        .collect();
+    if twins.contains(&deleted.uid) {
+        return Ok(false);
+    }
+    let fetched = match exec.fetch_deleted(message_id, deleted).await? {
+        FetchedCopy::Found(fetched) if !twins.contains(&fetched.uid) => fetched,
+        FetchedCopy::Found(_) => return Ok(false),
+        FetchedCopy::Gone => {
+            info!("[pending_ops] {message_id} is gone from the server; nothing to restore");
+            return Ok(false);
+        }
+        FetchedCopy::Unsettled => {
+            warn!(
+                "[pending_ops] {} holds copies of {message_id} that cannot be told apart from \
+                 the deleted one; none is restored",
+                deleted.server_mailbox
+            );
+            return Ok(false);
+        }
+    };
+    crate::ingest::ingest_message_threaded(
+        store,
+        blobs,
+        &crate::ingest::IngestInput {
+            account,
+            mailbox: &deleted.mailbox,
+            uid: fetched.uid,
+            email: &fetched.email,
+            raw: fetched.raw.as_deref(),
+        },
+        &crate::ingest::RebindPolicy::UnlessListed(&twins),
+        fetched.threading.as_ref(),
+    )?;
+    info!("[pending_ops] {message_id} is back after its refused delete");
+    Ok(true)
+}
+
+/// Leave to the drain the fetch-back of a delete whose caller waited for the
+/// refusal and could not fetch the message itself: `op`, the delete as it was
+/// before its settle discarded it, is parked `failed` with `err`.
+pub fn owe_restore(store: &Store, op: &PendingOp, err: &str) -> Result<()> {
+    let payload = serde_json::to_string(&Payload {
+        op: op.op.clone(),
+        rollback: op.rollback.clone(),
+        message: op.message.clone(),
+        deleted: op.deleted.clone(),
+    })
+    .context("encoding the pending op payload")?;
+    store
+        .conn()
+        .execute(
+            "INSERT INTO pending_ops (
+                account, kind, target_message_id, payload, state, attempts,
+                last_error, created, updated
+             ) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?7)",
+            rusqlite::params![
+                op.account,
+                op.kind,
+                op.target_message_id,
+                payload,
+                STATE_FAILED,
+                err,
+                unix_now()
+            ],
+        )
+        .context("recording a refused delete to restore")?;
+    Ok(())
 }
 
 /// How the `last_error` of a row opens that waits for a server the last pass
@@ -1583,6 +1826,11 @@ fn refuse(
     for op in later.iter().rev() {
         let note = noted(&why, kept(undo(&mut tx, blobs, op)), op);
         park(&tx, op, &note, false)?;
+        if op.deleted.is_some() {
+            // The delete never ran and the move never landed, so the message
+            // is fetched back where the move would have taken it from.
+            rewrite_deleted(&tx, op, source_of_move(&row))?;
+        }
     }
     match how {
         Refusal::Park => {
@@ -1779,9 +2027,10 @@ pub async fn resume_account_or_busy(account: &AccountConfig) -> Result<Resume> {
     drain_account_or_busy(&store, &blobs, &account.name, &mut executor).await
 }
 
-/// How many ops of `account` a drain would find `queued` in `store`, once
-/// what is owed but not yet queued has joined them: the cheap gate that
-/// keeps a clean account off the server.
+/// How much work a drain would find for `account` in `store`: the `queued`
+/// ops, once what is owed but not yet queued has joined them, and the refused
+/// deletes whose message is still to be fetched back. The cheap gate that keeps
+/// a clean account off the server.
 fn owed_ops(store: &Store, account: &AccountConfig) -> Result<usize> {
     // The drafts mirror's owed pushes join the queue here, so every drain
     // point carries a save the watcher saw, or one nobody saw while no daemon
@@ -1795,7 +2044,8 @@ fn owed_ops(store: &Store, account: &AccountConfig) -> Result<usize> {
     // Before the count, so an op a caller left `settling` is owed here too.
     recover_orphaned_settles(store, &account.name)?;
     let (queued, _failed) = counts(store, &account.name)?;
-    Ok(queued)
+    let deletes = deletes_to_restore(store, &account.name, unix_now())?;
+    Ok(queued + deletes.len())
 }
 
 /// How long a caller settling an op waits for the older ops on its message to
@@ -2279,8 +2529,9 @@ fn apply_rollback(
     match &row.rollback {
         Rollback::Move(previous) => unreferenced = roll_move_back(conn, blobs, previous)?,
         Rollback::Flags { id, flags } => roll_flag_back(conn, row, *id, flags)?,
-        // A delete cannot be restored: the row is gone and the message is still
-        // on the server, so convergence is the next sync refetching the UID.
+        // A delete has nothing here to restore from: the row is gone and the
+        // message is still on the server, which the drain fetches it back from
+        // once the refusal is committed ([`restore_deleted`]).
         Rollback::None => {}
     }
     Ok(unreferenced)
@@ -2388,6 +2639,7 @@ fn rewrite_rollback(conn: &Connection, row: &PendingOp, rollback: &Rollback) -> 
         op: row.op.clone(),
         rollback: rollback.clone(),
         message: row.message.clone(),
+        deleted: row.deleted.clone(),
     })
     .context("encoding the pending op payload")?;
     conn.execute(
@@ -2396,6 +2648,46 @@ fn rewrite_rollback(conn: &Connection, row: &PendingOp, rollback: &Rollback) -> 
     )
     .context("pointing a later op's rollback past a refused one")?;
     Ok(())
+}
+
+/// Record on `row`, a refused delete, the message left to fetch back.
+fn rewrite_deleted(conn: &Connection, row: &PendingOp, deleted: Option<Deleted>) -> Result<()> {
+    let payload = serde_json::to_string(&Payload {
+        op: row.op.clone(),
+        rollback: row.rollback.clone(),
+        message: row.message.clone(),
+        deleted,
+    })
+    .context("encoding the pending op payload")?;
+    conn.execute(
+        "UPDATE pending_ops SET payload = ?1 WHERE id = ?2",
+        rusqlite::params![payload, row.id],
+    )
+    .context("recording what a refused delete leaves to restore")?;
+    Ok(())
+}
+
+/// The copy the move `row` was to take: what a delete queued after it has to
+/// bring back once the move is refused.
+fn source_of_move(row: &PendingOp) -> Option<Deleted> {
+    match (&row.op, &row.rollback) {
+        (
+            ServerOp::Move {
+                source_mailbox,
+                copy,
+                ..
+            },
+            Rollback::Move(previous),
+        ) => Some(Deleted {
+            mailbox: previous.mailbox.clone(),
+            uid: previous.uid,
+            server_mailbox: source_mailbox.clone(),
+            copy: copy.clone(),
+            tries: 0,
+            next_try: 0,
+        }),
+        _ => None,
+    }
 }
 
 /// Put a moved row back on its old `(mailbox, uid)`, or drop it when a sync has
@@ -2519,6 +2811,9 @@ mod tests {
     struct FakeExecutor {
         verdicts: VecDeque<Result<()>>,
         seen: Vec<ServerOp>,
+        /// What each fetch of a deleted message answers, and what was asked.
+        fetches: VecDeque<Result<FetchedCopy>>,
+        fetched: Vec<Deleted>,
     }
 
     impl FakeExecutor {
@@ -2526,12 +2821,16 @@ mod tests {
             FakeExecutor {
                 verdicts: VecDeque::new(),
                 seen: Vec::new(),
+                fetches: VecDeque::new(),
+                fetched: Vec::new(),
             }
         }
         fn scripted(verdicts: Vec<Result<()>>) -> Self {
             FakeExecutor {
                 verdicts: verdicts.into(),
                 seen: Vec::new(),
+                fetches: VecDeque::new(),
+                fetched: Vec::new(),
             }
         }
     }
@@ -2540,6 +2839,11 @@ mod tests {
         async fn execute(&mut self, op: &ServerOp) -> Result<()> {
             self.seen.push(op.clone());
             self.verdicts.pop_front().unwrap_or(Ok(()))
+        }
+
+        async fn fetch_deleted(&mut self, _: &str, deleted: &Deleted) -> Result<FetchedCopy> {
+            self.fetched.push(deleted.clone());
+            self.fetches.pop_front().unwrap_or(Ok(FetchedCopy::Gone))
         }
     }
 
@@ -3205,8 +3509,8 @@ mod tests {
     }
 
     /// A delete applies the row removal and the op together, and a refused
-    /// delete parks as failed with nothing to restore (the row stays gone; the
-    /// next sync refetches).
+    /// delete parks as failed with nothing to roll back: the row stays gone
+    /// until the message is fetched back, which this executor cannot do.
     #[tokio::test]
     async fn a_delete_queues_and_a_refusal_leaves_the_row_gone() {
         let fx = fixture();
@@ -5768,5 +6072,94 @@ mod tests {
             "the server was never asked, yet the archive was undone and given up: {:?}",
             failed.first().and_then(|op| op.last_error.clone())
         );
+    }
+
+    fn refused() -> Result<()> {
+        Err(Unretryable("403 Forbidden".into()).into())
+    }
+
+    fn delete_from(folder: &str) -> ServerOp {
+        ServerOp::Delete {
+            message_id: "<inbox-1@example.com>".to_string(),
+            source_mailbox: folder.to_string(),
+            copy: None,
+            graph_copy: None,
+        }
+    }
+
+    /// The server's answer for `<inbox-1@example.com>`, held at `uid`.
+    fn held_at(uid: i64) -> Result<FetchedCopy> {
+        let raw = b"From: a@example.com\r\nTo: b@example.com\r\nSubject: Receipt\r\n\
+            Message-ID: <inbox-1@example.com>\r\n\
+            Date: Mon, 20 Jul 2026 09:00:00 +0000\r\n\r\nPaid.\r\n";
+        Ok(FetchedCopy::Found(Box::new(crate::ops::Fetched {
+            uid,
+            email: crate::parse::parse_rfc822_to_fetched_email(raw).unwrap(),
+            raw: Some(raw.to_vec()),
+            threading: None,
+        })))
+    }
+
+    /// A server that refuses a queued delete and is gone when the message is
+    /// to be fetched back still owes it: the need outlives the store handle,
+    /// as it does a daemon restart, and the first pass that reaches the server
+    /// meets it, once.
+    #[tokio::test]
+    async fn a_refused_delete_is_fetched_back_once_the_server_answers_again() {
+        let fx = fixture();
+        let id = fx.ingest_plain("inbox", 1, "Receipt");
+        let op = delete_from("INBOX");
+        apply_delete(&fx.store, &fx.blobs, "alice", id, op, Runner::Drain).unwrap();
+        let now = unix_now();
+        let held = |store: &Store| read::list_mailbox(store, "alice", "inbox").unwrap().len();
+
+        let mut backend = FakeExecutor::scripted(vec![refused()]);
+        backend.fetches = VecDeque::from([Err(unreached().unwrap_err())]);
+        let result = drain(&fx.store, &fx.blobs, "alice", &mut backend, now)
+            .await
+            .unwrap();
+        assert_eq!((result.failed, result.restored.len()), (1, 0));
+        assert_eq!(held(&fx.store), 0);
+
+        let store = Store::open(fx.store.path()).unwrap();
+        let mut backend = FakeExecutor::always_ok();
+        backend.fetches = VecDeque::from([held_at(1)]);
+        let result = drain(&store, &fx.blobs, "alice", &mut backend, now + 1)
+            .await
+            .unwrap();
+        assert_eq!(result.restored, ["inbox"]);
+        assert_eq!(held(&store), 1);
+
+        drain(&store, &fx.blobs, "alice", &mut backend, now + 2)
+            .await
+            .unwrap();
+        assert_eq!(backend.fetched.len(), 1, "a met need is asked once");
+    }
+
+    /// A delete queued behind a move never ran once the move is refused, so
+    /// the message is where the move would have taken it from and is fetched
+    /// back from there, not from the folder it never reached.
+    #[tokio::test]
+    async fn a_delete_undone_with_a_refused_move_is_fetched_from_the_moves_source() {
+        let fx = fixture();
+        let id = fx.ingest_plain("inbox", 1, "Receipt");
+        let moved = move_op("<inbox-1@example.com>");
+        apply_move(&fx.store, "alice", id, "archive", moved, Runner::Drain).unwrap();
+        let op = delete_from("Archive");
+        apply_delete(&fx.store, &fx.blobs, "alice", id, op, Runner::Drain).unwrap();
+
+        let mut backend = FakeExecutor::scripted(vec![refused()]);
+        backend.fetches = VecDeque::from([held_at(1)]);
+        let result = drain(&fx.store, &fx.blobs, "alice", &mut backend, unix_now())
+            .await
+            .unwrap();
+
+        assert_eq!(backend.fetched[0].server_mailbox, "INBOX");
+        assert_eq!(result.restored, ["inbox"]);
+        let inbox = read::list_mailbox(&fx.store, "alice", "inbox").unwrap();
+        assert_eq!(inbox.iter().map(|m| m.uid).collect::<Vec<_>>(), [1]);
+        assert!(read::list_mailbox(&fx.store, "alice", "archive")
+            .unwrap()
+            .is_empty());
     }
 }

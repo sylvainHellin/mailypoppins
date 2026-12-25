@@ -2200,6 +2200,28 @@ mod wire {
         );
     }
 
+    /// A refused delete whose message cannot be fetched back either, the
+    /// server hanging up on the fetch, is still owed after a daemon restart:
+    /// the first drain the server answers brings the message back.
+    #[test]
+    fn a_refused_delete_the_server_would_not_give_back_is_restored_after_a_restart() {
+        let mut wire = synced();
+        wire.imap
+            .refuse("STORE", Some("NO [CANNOT] Mailbox is locked"));
+        wire.imap.hang_up_on("FETCH", true);
+        let out = wire.mp(&["mail", "delete", SECOND]);
+        assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+        assert_eq!(wire.local("inbox").len(), 1, "the fetch failed too");
+
+        wire.stop();
+        wire.imap.hang_up_on("FETCH", false);
+        wire.start(&[]);
+
+        wait_for("the deleted message to be back", || {
+            wire.local("inbox").len() == 2
+        });
+    }
+
     /// PERSO-211: on a Gmail server the row a refused delete brings back is
     /// asked its thread id like any other whole message, so it lands in the
     /// conversation it was deleted from, which only the id put it in: its

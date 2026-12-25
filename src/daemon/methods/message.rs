@@ -2344,8 +2344,8 @@ async fn mutate_with<E: OpExecutor>(
     // change and the [`crate::ops::ServerOp`] it owes are committed together
     // (#0039). On a server refusal `run_and_settle` rolls a move home and
     // propagates the error verbatim; a delete has nothing to roll back (the row
-    // is gone and the server still holds the message), so the next sync
-    // refetches the UID.
+    // is gone and the server still holds the message), so it is
+    // fetched back.
     // Counted from before the commit until its patch is published, so a
     // window read in between says it may hold this change (D3g).
     let change = super::super::list_patch::begin(canonical, &name);
@@ -2444,15 +2444,11 @@ async fn mutate_with<E: OpExecutor>(
         let older = pending_ops::OlderOps::wait_for(patience, &ask_for_drain)
             .paused_while(&turn_held)
             .unless_login_refused(&login_refused);
-        // The copy the delete op is aimed at, read before the settle discards
-        // the op, so a refusal restores that copy and no other (PERSO-210).
-        let delete_copy = match pending_ops::row_by_id(&store, first.op_id) {
-            Ok(Some(pending_ops::PendingOp {
-                op: crate::ops::ServerOp::Delete { copy, .. },
-                ..
-            })) => copy,
-            _ => None,
-        };
+        // The delete op, read before the settle discards it, so a refusal
+        // restores the copy it is aimed at and no other (PERSO-210).
+        let delete = (kind == Kind::Delete)
+            .then(|| pending_ops::row_by_id(&store, first.op_id).ok().flatten())
+            .flatten();
         let settled =
             pending_ops::run_and_settle(&store, &blobs, &scope, first.op_id, &mut backend, older)
                 .await;
@@ -2465,7 +2461,7 @@ async fn mutate_with<E: OpExecutor>(
         if waiting {
             ask_for_drain();
         }
-        if settled.is_err() && kind == Kind::Delete {
+        if let (Err(refusal), true) = (&settled, kind == Kind::Delete) {
             // A delete has no rollback: its row is gone though the server,
             // which refused it, still holds the message. The copy the delete
             // was aimed at is fetched back before the refusal is answered,
@@ -2473,17 +2469,37 @@ async fn mutate_with<E: OpExecutor>(
             // sync reaches only the newest UIDs of the mailbox) and whatever
             // other copies of the message the store holds (PERSO-210). Only a settle
             // the server refused: a refusal before the commit left the row
-            // where it was.
-            super::message_server::restore_deleted_row(
+            // where it was. A server that does not answer the fetch either
+            // leaves it to the queue, which a restart does not empty.
+            let copy = match delete.as_ref().map(|row| &row.op) {
+                Some(crate::ops::ServerOp::Delete { copy, .. }) => copy.as_ref(),
+                _ => None,
+            };
+            let restored = super::message_server::restore_deleted_row(
                 snapshot,
                 &name,
                 &row.mailbox,
                 row.uid,
                 &row.message_id,
-                delete_copy.as_ref(),
+                copy,
                 canonical,
             )
             .await;
+            if let Err(e) = restored {
+                log::warn!(
+                    "[mutation] could not fetch {} of {name}/{} back from the server; a later \
+                     drain tries again: {}",
+                    row.message_id,
+                    row.mailbox,
+                    e.message
+                );
+                if let Some(delete) = &delete {
+                    let refusal = format!("{refusal:#}");
+                    if let Err(e) = pending_ops::owe_restore(&store, delete, &refusal) {
+                        log::warn!("[mutation] {e:#}");
+                    }
+                }
+            }
         }
         if let Err(e) = settled {
             let mut mailboxes = vec![row.mailbox.clone()];

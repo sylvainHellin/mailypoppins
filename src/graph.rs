@@ -7806,11 +7806,10 @@ mod tests {
         assert!(format!("{err:#}").contains("L0/L1/L2/L3/L4"), "{err:#}");
     }
 
-    /// Repro (state-machine audit): a queued delete, which is what the TUI
-    /// and the desktop app send, removes the row with no rollback and leaves
-    /// a refusal to "the next sync refetching the UID". A Graph quick pass
-    /// asks for what changed since the last one, and a message whose delete
-    /// was refused did not change.
+    /// A queued delete, which is what the TUI and the desktop app send,
+    /// removes the row, and a refusal brings the message back from the server.
+    /// The next sync does not: a Graph quick pass asks for what changed since
+    /// the last one, and a message whose delete was refused did not change.
     #[test]
     fn a_message_whose_queued_delete_was_refused_is_back_after_the_next_pass() {
         use crate::pending_ops::{self, OpExecutor, Runner};
@@ -7819,6 +7818,26 @@ mod tests {
         impl OpExecutor for Refusing {
             async fn execute(&mut self, _op: &crate::ops::ServerOp) -> Result<()> {
                 Err(anyhow!("HTTP 403 Forbidden: ErrorAccessDenied"))
+            }
+
+            async fn fetch_deleted(
+                &mut self,
+                message_id: &str,
+                deleted: &pending_ops::Deleted,
+            ) -> Result<crate::ops::FetchedCopy> {
+                assert_eq!(
+                    (message_id, deleted.server_mailbox.as_str()),
+                    ("<contract@x>", "Inbox")
+                );
+                let hit = received("<contract@x>", "2026-08-06T02:00:00Z");
+                Ok(crate::ops::FetchedCopy::Found(Box::new(
+                    crate::ops::Fetched {
+                        uid: crate::ingest::graph_uid(message_id),
+                        raw: None,
+                        email: hit.email,
+                        threading: None,
+                    },
+                )))
             }
         }
 
