@@ -4,6 +4,7 @@
 // wording is `mp_client::format::given_up_sentence` and `given_up_headline`,
 // which `mp sync` prints.
 import type { AppState } from "@/app/state";
+import { withSyncHealth } from "@/app/syncHealth";
 import type { GivenUpMessage } from "@/protocol/types";
 
 /** The account's messages given up on, empty when it has none. */
@@ -11,25 +12,9 @@ export function givenUpOf(s: AppState, account: string): GivenUpMessage[] {
   return s.bootstrap?.snapshot.accounts.find((a) => a.name === account)?.sync_health.given_up ?? [];
 }
 
-/**
- * The state with the account's list replaced, as a `sync.completed` that ran
- * carries it. Held in the bootstrap's snapshot, where a fresh bootstrap puts
- * the daemon's own copy, so the two never disagree.
- */
+/** The state with the account's list replaced, as a `sync.completed` that ran carries it. */
 export function withGivenUp(s: AppState, account: string, givenUp: GivenUpMessage[]): AppState {
-  if (!s.bootstrap) return s;
-  return {
-    ...s,
-    bootstrap: {
-      ...s.bootstrap,
-      snapshot: {
-        ...s.bootstrap.snapshot,
-        accounts: s.bootstrap.snapshot.accounts.map((a) =>
-          a.name === account ? { ...a, sync_health: { ...a.sync_health, given_up: givenUp } } : a,
-        ),
-      },
-    },
-  };
+  return withSyncHealth(s, account, { given_up: givenUp });
 }
 
 /** How many messages could not be downloaded, and that the server still holds them. */

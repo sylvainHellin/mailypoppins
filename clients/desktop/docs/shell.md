@@ -128,6 +128,10 @@ The keyboard path to another account is `ga`, or the palette's "Switch account":
 `j`/`k` and the arrows move and clamp, Enter or a click switches and opens the account's inbox, `1` to `9` switch to the nth account, Escape and `q` close it; picking the current account closes it and expands the account if it was collapsed by hand (`expand_account`), so an open search survives and a selected account collapsed by mouse gets its mailboxes back for `j`/`k`.
 With one account `ga` opens nothing and the which-key popup leaves it out.
 
+Under an account whose last sync failed the sidebar says why (`components/sidebar/SyncFailure.tsx`), collapsed or not, as the TUI's sidebar does; an account with a rejected login shows that warning instead.
+The reason is the `sync_health` of the bootstrap, which every `sync.completed` moves (`app/syncHealth.ts`).
+An op queued while the server cannot be reached waits without an end, so this line is where a certificate or a host name that never works shows.
+
 ## Search
 
 The list header's field filters the shown list as it is typed, as the TUI's `/` does, matching the typed text anywhere in the subject and the sender (and a conversation's participants).

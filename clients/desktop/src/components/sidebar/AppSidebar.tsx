@@ -11,6 +11,7 @@ import type { AccountState, GivenUpMessage, SyncHealthState } from "@/protocol/t
 import { outboxSummary, type OutboxSummary } from "@/app/outbox";
 import { installUpdate, updateEntryLabel } from "@/app/updates";
 import { loginRejected } from "@/app/health";
+import { syncFailureOf } from "@/app/syncHealth";
 
 export type AccountView = {
   name: string;
@@ -20,6 +21,8 @@ export type AccountView = {
   givenUp: GivenUpMessage[];
   /** The server rejected one of the account's logins (PERSO-296), as `account.credentials` last said. */
   loginRejected: boolean;
+  /** Why the last sync failed, or null. */
+  syncFailure: string | null;
   outbox: OutboxSummary;
   mailboxes: SidebarMailbox[] | null;
   /** The inbox's unread count, the account's new mail; null before its mailboxes are known. */
@@ -46,6 +49,8 @@ export function sidebarModel(s: AppState): AccountView[] {
       health: info?.sync_health ?? snap?.sync_health.state ?? "unknown",
       givenUp: snap?.sync_health.given_up ?? [],
       loginRejected: loginRejected(s, name) !== null,
+      // A rejected login has its own warning, which says what to do about it.
+      syncFailure: loginRejected(s, name) === null ? syncFailureOf(s, name) : null,
       // The listing once this window read it, which moves on every
       // invalidation; `list_accounts` only moves on a bootstrap.
       outbox: outboxSummary(s, name),
@@ -120,6 +125,7 @@ export function AppSidebar({ collapsible }: { collapsible: "icon" | "none" }) {
               runtime={a.runtime}
               health={a.health}
               givenUp={a.givenUp}
+              syncFailure={a.syncFailure}
               outbox={a.outbox}
               outboxOpen={s.outboxAccount === a.name}
               outboxShown={s.outboxShown}

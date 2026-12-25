@@ -143,6 +143,7 @@ import {
 import { viewPanes } from "@/app/views";
 import { logActivity, logEvent, withNotice } from "@/app/activity";
 import { withGivenUp } from "@/app/givenUp";
+import { withSyncHealth } from "@/app/syncHealth";
 import { cachedMeta, cacheMeta, clearMetas, dropAccountMetas, dropMeta, touchMeta } from "@/app/readerCache";
 import { checkAccount, checkLevel, checkLine, isHealthCheck, keptDismissals, knownCheck, loginMayHaveMoved, withCheck } from "@/app/health";
 import {
@@ -1915,6 +1916,7 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
     case "sync.completed": {
       const p = payload as SyncCompletedPayload;
       const health = p.error === null ? "ok" : "failed";
+      s = withSyncHealth(s, p.account, { state: health, reason: p.error ?? null });
       if (p.error !== null && p.error !== undefined) s = syncTickFailed(s, p.account);
       // The account's messages given up on (PERSO-334): replaced by a tick
       // that ran, whoever asked for it; a failed tick says nothing of them.

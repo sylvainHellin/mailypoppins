@@ -4,6 +4,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { MailboxItem } from "@/components/sidebar/MailboxItem";
 import { OutboxState } from "@/components/sidebar/OutboxState";
 import { GivenUpState } from "@/components/sidebar/GivenUpState";
+import { SyncFailure } from "@/components/sidebar/SyncFailure";
 import { SyncHealthBadge } from "@/components/sidebar/SyncHealthBadge";
 import type { MailboxKind } from "@/lib/gui-types";
 import type { AccountState, GivenUpMessage, SyncHealthState } from "@/protocol/types";
@@ -23,6 +24,8 @@ export type AccountGroupProps = {
   health: SyncHealthState;
   /** The messages the sync has given up on (PERSO-334), warned about under the mailboxes. */
   givenUp: GivenUpMessage[];
+  /** Why the last sync failed, shown under the mailboxes; null when it worked. */
+  syncFailure: string | null;
   outbox: OutboxSummary;
   /** The outbox view shows this account's outbox. */
   outboxOpen: boolean;
@@ -109,6 +112,7 @@ export function AccountGroup(p: AccountGroupProps) {
                 );
               })}
           <OutboxState account={p.name} outbox={p.outbox} active={p.mailShown && p.outboxOpen} onOpen={p.onOpenOutbox} />
+          <SyncFailure reason={p.syncFailure} />
           <GivenUpState account={p.name} givenUp={p.givenUp} />
         </SidebarMenu>
       </SidebarGroupContent>

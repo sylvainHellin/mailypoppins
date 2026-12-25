@@ -1043,8 +1043,8 @@ On top of that, and not repeated per entry: every daemon-served capability gains
 - Classification: GUI parity
 - Source anchor: `crates/mp-core/src/sync_health.rs`
 - Daemon surface: `state.bootstrap` `sync_health` (`state`, `reason`, `at`), then `sync.completed` on `state.event`
-- GUI location: clients/desktop: a health badge beside each account in the sidebar, which each `sync.completed` updates (M1, #0129)
-- Validation: unit tests in `crates/mp-core/src/sync_health.rs`; `clients/tui/src/app/bootstrap.rs` (`a_failed_sync_health_in_the_snapshot_marks_the_account`); `clients/desktop/src/app/reducer.test.ts` (`tracks sync health and account state from events`)
+- GUI location: clients/desktop: a health badge beside each account in the sidebar, which each `sync.completed` updates (M1, #0129), and the reason of a failed sync under the account's mailboxes, as the TUI's sidebar shows it (`components/sidebar/SyncFailure.tsx`)
+- Validation: unit tests in `crates/mp-core/src/sync_health.rs`; `clients/tui/src/app/bootstrap.rs` (`a_failed_sync_health_in_the_snapshot_marks_the_account`); `clients/desktop/src/app/reducer.test.ts` (`tracks sync health and account state from events`) and `clients/desktop/src/components/sidebar/syncFailure.test.tsx`
 - Status: GUI shipped (M1, #0129)
 
 ### SYN-06 Pending operation queue replayed against the server
