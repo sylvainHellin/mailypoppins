@@ -468,6 +468,28 @@ pub fn mark_conflict_copy(path: &Path, id: &str, conflict_of: &str) -> Result<()
     )
 }
 
+/// Make the draft file at `path` a draft of its own under `id`, unapproved,
+/// after an earlier version of it was sent: whatever ties it to the sent
+/// message or to the server copy of that version is emptied, every other byte
+/// kept. A copy of the file in [`RETIRED_DIR`] is the tombstone of the draft
+/// that was sent, as a retired one is ([`retire_draft_files`]).
+pub fn keep_edited_draft(path: &Path, id: &str) -> Result<()> {
+    let tombstone = retired_target(path)?;
+    fs::copy(path, &tombstone)
+        .with_context(|| format!("copying {} to {}", path.display(), tombstone.display()))?;
+    rewrite_frontmatter_scalars_at(
+        path,
+        &[
+            ("id", FieldWrite::Set(yaml_dq_escape(id))),
+            ("status", FieldWrite::Set(EmailStatus::Draft.to_string())),
+            ("server_message_id", FieldWrite::ClearIfPresent),
+            ("sent_at", FieldWrite::ClearIfPresent),
+            ("sent_via", FieldWrite::ClearIfPresent),
+            ("message_id", FieldWrite::ClearIfPresent),
+        ],
+    )
+}
+
 /// Make the conflict copy at `path` a draft of its own in place of the draft
 /// `replaces` it was split from (PERSO-395): its `conflict_of:` emptied and
 /// `replaces:` naming that draft, every other byte kept.
@@ -2801,6 +2823,28 @@ pub fn retire_draft_files(path: &Path) -> Result<Option<PathBuf>> {
     if !path.exists() {
         return Ok(None);
     }
+    let target = retired_target(path)?;
+    let html_companion = path.with_extension("html");
+    if html_companion.exists() {
+        fs::rename(&html_companion, target.with_extension("html")).ok();
+    }
+    fs::rename(path, &target).with_context(|| format!("retiring the draft {}", path.display()))?;
+    // The retirement's own time, which the 30-day prune counts from: a rename
+    // keeps the draft's last edit, which may already be older than that.
+    if let Ok(file) = fs::File::options().write(true).open(&target) {
+        file.set_modified(std::time::SystemTime::now()).ok();
+    }
+    info!(
+        "Retired the draft {} to {}",
+        path.display(),
+        target.display()
+    );
+    Ok(Some(target))
+}
+
+/// A free name for the draft at `path` in the [`RETIRED_DIR`] beside it, which
+/// is created when it is missing.
+fn retired_target(path: &Path) -> Result<PathBuf> {
     let dir = path
         .parent()
         .map(|parent| parent.join(RETIRED_DIR))
@@ -2822,22 +2866,7 @@ pub fn retire_draft_files(path: &Path) -> Result<Option<PathBuf>> {
             .unwrap_or_default();
         target = dir.join(format!("{stem}-{now}.{ext}"));
     }
-    let html_companion = path.with_extension("html");
-    if html_companion.exists() {
-        fs::rename(&html_companion, target.with_extension("html")).ok();
-    }
-    fs::rename(path, &target).with_context(|| format!("retiring the draft {}", path.display()))?;
-    // The retirement's own time, which the 30-day prune counts from: a rename
-    // keeps the draft's last edit, which may already be older than that.
-    if let Ok(file) = fs::File::options().write(true).open(&target) {
-        file.set_modified(std::time::SystemTime::now()).ok();
-    }
-    info!(
-        "Retired the draft {} to {}",
-        path.display(),
-        target.display()
-    );
-    Ok(Some(target))
+    Ok(target)
 }
 
 /// Resolve the drafts directory using a fallback chain:

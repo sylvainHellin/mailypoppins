@@ -200,6 +200,16 @@ pub struct OutboxRow {
     /// `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retry_stopped: bool,
+    /// What an edit of its draft did to this row, as a clause every client
+    /// shows after the row it names. On a `failed` row the message was
+    /// withdrawn unsent because the draft was edited while it waited, and
+    /// `send.outbox_retry` refuses it: the draft is approved and sent again.
+    /// On any other row the message went out as it was before the edit, and
+    /// the edited draft stayed in Drafts. Absent for every other row, and
+    /// from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub draft_note: Option<String>,
 }
 
 /// What an older daemon's row, which carries no `may_be_delivered`, reads as.

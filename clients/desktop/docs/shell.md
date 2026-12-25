@@ -574,8 +574,10 @@ Each row shows a state chip, its id, when it last moved in local time, and its `
 | `pending_send` | Queued | no |
 | `pending_send` with `retry_at` | Retrying | no |
 | `failed` | Failed | yes |
+| `failed` with `draft_note` | Not sent | no |
 | `sent_pending_append` | Sent, copy owed | yes |
 | `done` with `partial` | Partly delivered | no |
+| `done` with `draft_note` | Sent | no |
 
 Under it come the lines `mp outbox list` indents: "Sent copy owed to <mailbox>" or "Sent copy goes to <mailbox>", "Never submitted; the next sync sends it" for a row that never reached the transport, "Never delivered to <address> (<reason>)" per refused recipient, "Still to deliver to <addresses>" unless the row is `done`, and the last error, labelled "Outcome" on a partial row.
 A partly delivered row never reads as a failure (`SND-08`): its chip, its label and its note name the recipients who did not get it, and the others did.
@@ -584,6 +586,9 @@ A send whose last pass never reached the server (the lookup, the connect or the 
 Its row reads Retrying, in the partial chip's warning tone, and its note "Retrying on its own, next try after <minute>, until <minute>, 24 hours after it was queued" replaces the never-submitted one; "next try with the next sync" once its backoff is over.
 Once the day is over the daemon parks it: the row reads Failed with "Stopped retrying 24 hours after it was queued without reaching the server, so nothing was sent: Retry sends it", its Retry asks with no warning, and the first read of that outbox in a window says it once as an alert (a bootstrap reads the outbox of every account whose snapshot counts a failed row, so a row parked while no window was open is said too), "Outbox row N stopped retrying 24 hours after it was queued without reaching the server, so nothing was sent: Retry (R) in the outbox sends it" (`state.retryStopsTold` keeps the rows said).
 The words come from `src/app/outboxRetry.ts`, which mirrors `mp_client::format`'s.
+
+A row with a `draft_note` is one whose draft was edited after it was sent to the outbox: withdrawn unsent while it waited, or gone out as it was before the edit.
+The note is the daemon's own sentence, shown under the row and said once per window as an alert (`state.draftNotesTold`).
 
 ### Retry and discard
 

@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { runAction } from "@/app/actions";
-import { cursorRow, outboxRows, outboxSummary, retryable, rowAction, stateLabel } from "@/app/outbox";
+import { cursorRow, outboxRows, outboxSummary, retryable, rowAction, stateLabel, withdrawn } from "@/app/outbox";
 import { localMinute, nextTryPhrase, retrying, retryStoppedSentence, retryUntilPhrase } from "@/app/outboxRetry";
 import { useAppState, useDispatch } from "@/app/store";
 import { usePaneFocused } from "@/hooks/use-pane-focused";
@@ -41,9 +41,10 @@ export function rowNotes(row: OutboxRow, now: number = Date.now() / 1000): strin
     notes.push(`${said[0].toUpperCase()}${said.slice(1)}: Retry sends it`);
   }
   for (const [address, reason] of row.rejected) notes.push(`Never delivered to ${address} (${reason})`);
-  // A `done` row owes nobody anything more: the note says who missed out.
-  if (row.outstanding.length > 0 && row.state !== "done") notes.push(`Still to deliver to ${row.outstanding.join(", ")}`);
-  if (row.last_error) notes.push(`${row.partial ? "Outcome" : "Last error"}: ${row.last_error}`);
+  // A `done` row owes nobody anything more: the note says who missed out. A withdrawn one is not delivered at all.
+  if (row.outstanding.length > 0 && row.state !== "done" && !withdrawn(row)) notes.push(`Still to deliver to ${row.outstanding.join(", ")}`);
+  if (row.draft_note) notes.push(`${row.draft_note[0].toUpperCase()}${row.draft_note.slice(1)}`);
+  if (row.last_error && row.last_error !== row.draft_note) notes.push(`${row.partial ? "Outcome" : "Last error"}: ${row.last_error}`);
   return notes;
 }
 

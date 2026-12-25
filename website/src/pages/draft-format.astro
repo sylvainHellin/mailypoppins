@@ -174,6 +174,13 @@ Email body here.`;
         Discarding a draft (<code>d</code>, <code>mp draft delete</code>) retires it the same way.
       </p>
       <p>
+        A draft you edit after sending it is never thrown away. While its message still waits in the
+        outbox, or during the undo-send countdown, the message is not sent and the draft goes back to
+        <code>status: draft</code>: approve and send it again to send the new text. If the message was
+        already on its way, the earlier version is sent and the edited draft stays in Drafts with
+        <code>status: draft</code> and a new <code>id</code>.
+      </p>
+      <p>
         A partial send, or one the outbox store could not record, keeps the file with
         <code>status: sent</code>, because it is the only local copy left. Sending it again means
         editing <code>status:</code> back to <code>approved</code> by hand, because

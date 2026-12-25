@@ -211,7 +211,8 @@ policy = "ignore"           # sync | status-only | ignore`} />
         determines whether the account signature is appended to a draft body on compose, reply, and forward.
         <code>send_hold_secs</code> is the undo-send window: in the TUI and the desktop app a send is held for that many
         seconds before it reaches the transport (SMTP or Graph), and <code>U</code> cancels it in the meantime, leaving the
-        draft untouched. It defaults to 20 seconds; set it to <code>0</code> to send immediately.
+        draft untouched. A draft edited during the countdown is not sent and has to be approved again.
+        The window defaults to 20 seconds; set it to <code>0</code> to send immediately.
       </p>
       <ConfigExample code={`[email]
 font_family = "Helvetica, Arial, sans-serif"

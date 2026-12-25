@@ -1035,7 +1035,9 @@ impl App {
         Applied::Counts
     }
 
-    /// Say each row of `account`'s outbox the drains parked once they
+    /// Say what became of each row of `account`'s outbox the user has to be
+    /// told of, once per session: a row withdrawn unsent, or sent as it was,
+    /// because its draft was edited meanwhile, and a row the drains parked once they
     /// stopped retrying it, a day after it was queued without reaching the
     /// server (PERSO-330), once per session, in the words and with the
     /// command `mp outbox list` names it with: the desktop says it from the
@@ -1056,6 +1058,12 @@ impl App {
             }
         };
         for row in listing.rows {
+            if let Some(notice) = mp_client::format::outbox_draft_notice(account, &row) {
+                if self.draft_notes_told.insert((account.to_string(), row.id)) {
+                    self.set_status_level(notice, StatusLevel::Error);
+                }
+                continue;
+            }
             let parked = row.retry_stopped && row.state == "failed" && !row.discarded;
             if parked && self.retry_stops_told.insert((account.to_string(), row.id)) {
                 self.set_status_level(

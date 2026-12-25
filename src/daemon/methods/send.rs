@@ -109,6 +109,7 @@ use crate::config::{AccountConfig, AuthMethod, EmailSettings, SmtpConfig};
 use crate::daemon::hold::{HoldPlan, HoldScheduler};
 use crate::daemon::runtime::account::off_thread;
 use crate::outbox::{self, OutboxState};
+use crate::send::draft_change::Admitted;
 use crate::store::drafts::DraftRow;
 
 use super::super::config::ConfigStore;
@@ -326,11 +327,16 @@ enum Work {
     Draft {
         account: AccountConfig,
         row: DraftRow,
+        /// The draft as its countdown began, `None` for a send without one.
+        admitted: Option<Admitted>,
         email: EmailSettings,
         secrets: crate::secrets::SecretsBackendKind,
     },
     Approved {
         account: AccountConfig,
+        /// The approved drafts by id as the batch's countdown began, empty for
+        /// a batch without one.
+        admitted: HashMap<String, Admitted>,
         email: EmailSettings,
         secrets: crate::secrets::SecretsBackendKind,
     },
@@ -437,11 +443,20 @@ fn plan(
             // arms no window, so "no approved emails found" is not a sentence
             // a user waits twenty seconds for.
             let hold = hold_plan(params, &email, true, || {
-                first_approved(&account.name).map(|row| (row.id, row.subject.unwrap_or_default()))
+                approved_rows(&account.name)
+                    .next()
+                    .map(|row| (row.id, row.subject.unwrap_or_default()))
             })?;
+            let admitted = match hold {
+                Some(_) => approved_rows(&account.name)
+                    .filter_map(|row| Some((row.id, Admitted::read(&row.path)?)))
+                    .collect(),
+                None => HashMap::new(),
+            };
             Ok(Request::Operation {
                 work: Box::new(Work::Approved {
                     account,
+                    admitted,
                     email,
                     secrets,
                 }),
@@ -506,10 +521,12 @@ fn plan(
             let hold = hold_plan(params, &email, false, || {
                 Some((row.id.clone(), row.subject.clone().unwrap_or_default()))
             })?;
+            let admitted = hold.as_ref().and_then(|_| Admitted::read(&row.path));
             Ok(Request::Operation {
                 work: Box::new(Work::Draft {
                     account,
                     row,
+                    admitted,
                     email,
                     secrets,
                 }),
@@ -561,13 +578,13 @@ fn hold_plan(
     }))
 }
 
-/// The first approved draft of `account` in listing order, which is the one a
-/// batch's countdown names.
-fn first_approved(account: &str) -> Option<DraftRow> {
+/// The approved drafts of `account` in listing order, whose first is the one
+/// a batch's countdown names.
+fn approved_rows(account: &str) -> impl Iterator<Item = DraftRow> {
     crate::store::drafts::index_dir(&crate::config::drafts_dir(account))
         .0
         .into_iter()
-        .find(|row| row.status == "approved")
+        .filter(|row| row.status == "approved")
 }
 
 /// An optional string parameter, absent when null.
@@ -730,15 +747,10 @@ fn keeps_version(
 /// One row as the listing carries it, `discard_keeps_version` as
 /// [`outbox::discard_keeps_version`] read it from the row's bytes.
 fn listed_row(row: &crate::outbox::OutboxRow, discard_keeps_version: bool) -> OutboxRow {
-    // A `done` row is only listed when it kept a note, which is what a partial
-    // delivery leaves behind (#0063): calling that `done` would bury the
-    // recipient who never got it. A discarded row given up on keeps a note
-    // too, which is about its copy and not its recipients (PERSO-304).
-    let partial = row.state == OutboxState::Done && !row.is_discarded();
     OutboxRow {
         id: row.id,
         state: row.state.as_str().to_string(),
-        partial,
+        partial: row.is_partial(),
         never_submitted: row.state == OutboxState::PendingSend
             && row.submission_started_at.is_none(),
         message_id: row.message_id.clone(),
@@ -767,6 +779,7 @@ fn listed_row(row: &crate::outbox::OutboxRow, discard_keeps_version: bool) -> Ou
         retry_at: row.retry_at(),
         retry_until: row.retry_until(),
         retry_stopped: row.retry_stopped(),
+        draft_note: row.draft_note().map(str::to_string),
     }
 }
 
@@ -986,6 +999,7 @@ async fn perform(
         Work::Draft {
             account,
             row,
+            admitted,
             email,
             secrets,
         } => {
@@ -1000,7 +1014,7 @@ async fn perform(
                 None => None,
             };
             let sent = off_thread("the send", move || async move {
-                send_one(&account, &row.path, &email).await
+                send_one(&account, &row.path, admitted.as_ref(), &email).await
             })
             .await
             .and_then(|inner| inner);
@@ -1022,13 +1036,14 @@ async fn perform(
         }
         Work::Approved {
             account,
+            admitted,
             email,
             secrets,
         } => {
             if let Err(e) = super::open_secrets(&account.name, secrets) {
                 return handle.fail(DomainError::from(e));
             }
-            let outcome = send_approved(account, email, &handle, runtimes).await;
+            let outcome = send_approved(account, admitted, email, &handle, runtimes).await;
             handle.succeed(value_or_fail("send.approved", &outcome));
         }
         Work::Invite {
@@ -1071,6 +1086,15 @@ async fn perform(
             let lock = account_lock(&account.name);
             let _held = lock.lock().await;
             let name = account.name.clone();
+            // The retry reconciles the mirrored drafts before it submits, which
+            // no drain or tick of the account may do beside it.
+            let runtime = crate::draft_mirror::mirror_enabled(&account)
+                .then(|| runtimes.get(&name))
+                .flatten();
+            let _turn = match &runtime {
+                Some(runtime) => runtime.send_turn().await,
+                None => None,
+            };
             let done = off_thread("the outbox retry", move || async move {
                 let outcome = retry_row(&account, row_id).await?;
                 // What the retry delivered is counted now, as a live send's
@@ -1119,10 +1143,14 @@ fn announce_contacts(handle: &OperationHandle, account: &str, contacts: Option<u
 async fn send_one(
     account: &AccountConfig,
     path: &std::path::Path,
+    admitted: Option<&Admitted>,
     email: &EmailSettings,
 ) -> anyhow::Result<(SendOutcome, Option<usize>)> {
     crate::draft_mirror::send_guard::restore_link_for_send(account, path)?;
     let draft = crate::draft::parse_email_draft(path)?;
+    if let Some(admitted) = admitted {
+        admitted.check(&draft)?;
+    }
     crate::draft::validate_draft(&draft)?;
     let ctx = context_for(account, email)?;
     // A draft the mirror pushed may be approved on the other machine too: its
@@ -1209,16 +1237,13 @@ fn retry_until(account: &AccountConfig, report: &crate::send::SendReport) -> Opt
 /// `draft_done` with its `SendOutcome` once it was.
 async fn send_approved(
     account: AccountConfig,
+    mut admitted: HashMap<String, Admitted>,
     email: EmailSettings,
     handle: &OperationHandle,
     runtimes: &crate::daemon::server::RuntimeTable,
 ) -> ApprovedOutcome {
     let name = account.name.clone();
-    let rows: Vec<DraftRow> = crate::store::drafts::index_dir(&crate::config::drafts_dir(&name))
-        .0
-        .into_iter()
-        .filter(|row| row.status == "approved")
-        .collect();
+    let rows: Vec<DraftRow> = approved_rows(&name).collect();
 
     let total = rows.len() as u64;
     let mut outcome = ApprovedOutcome {
@@ -1243,8 +1268,9 @@ async fn send_approved(
         };
         let account = account.clone();
         let email = email.clone();
+        let admitted = admitted.remove(&row.id);
         let sent = off_thread("the batch send", move || async move {
-            send_one(&account, &row.path, &email).await
+            send_one(&account, &row.path, admitted.as_ref(), &email).await
         })
         .await
         .and_then(|inner| inner);
@@ -1361,11 +1387,7 @@ async fn retry_row(account: &AccountConfig, row_id: i64) -> anyhow::Result<Outbo
         state: row.as_ref().map(|row| row.state.as_str().to_string()),
         completed: result.completed,
         deduped: result.deduped,
-        // A `done` row is partial when it kept a note, as the listing reads it
-        // (`listed_row`, `outbox::unfinished_rows`).
-        partial: row.is_some_and(|row| {
-            row.state == OutboxState::Done && row.last_error.is_some() && !row.is_discarded()
-        }),
+        partial: row.is_some_and(|row| row.is_partial()),
     })
 }
 

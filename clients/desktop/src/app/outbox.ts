@@ -39,12 +39,17 @@ function mayDeliverTwice(row: OutboxRow): boolean {
   return (row as Partial<OutboxRow>).may_be_delivered !== false;
 }
 
+/** Whether the daemon withdrew the row unsent because its draft was edited while it waited: the draft is what is sent again. */
+export function withdrawn(row: OutboxRow): boolean {
+  return row.state === "failed" && !!row.draft_note;
+}
+
 /**
  * Whether the daemon admits a retry of the row (`send.outbox_retry`): one in a state it retries, and not one the user discarded
- * already, which is never sent again (PERSO-308). An older daemon sends no `discarded`, and its row reads as before.
+ * already, which is never sent again (PERSO-308), or whose draft was edited while it waited. An older daemon sends no `discarded`, and its row reads as before.
  */
 export function retryable(row: OutboxRow): boolean {
-  return (row.state === "failed" || row.state === "sent_pending_append") && !row.discarded;
+  return (row.state === "failed" || row.state === "sent_pending_append") && !row.discarded && !withdrawn(row);
 }
 
 /**
@@ -57,11 +62,12 @@ export function stateLabel(row: OutboxRow): string {
   if (retrying(row)) return "Retrying";
   switch (row.state) {
     case "done":
+      if (row.draft_note) return "Sent";
       return "Copy only on this machine";
     case "pending_send":
       return "Queued";
     case "failed":
-      return "Failed";
+      return withdrawn(row) ? "Not sent" : "Failed";
     case "sent_pending_append":
       return "Sent, copy owed";
     default:
@@ -99,7 +105,8 @@ export function staleAllOutboxes(s: AppState): AppState {
 
 export function outboxLoaded(s: AppState, account: string, gen: number, listing: OutboxListing): AppState {
   const l = loadableOf(s, account);
-  return tellRetryStops({ ...s, outbox: { ...s.outbox, [account]: { ...l, data: listing, loadedGen: gen, error: null } } }, account, listing);
+  const read = { ...s, outbox: { ...s.outbox, [account]: { ...l, data: listing, loadedGen: gen, error: null } } };
+  return tellDraftNotes(tellRetryStops(read, account, listing), account, listing);
 }
 
 /** The notice of a row the daemon parked once it stopped retrying it, in the GUI's words. */
@@ -121,6 +128,19 @@ function tellRetryStops(s: AppState, account: string, listing: OutboxListing): A
   if (fresh.length === 0) return s;
   let next: AppState = { ...s, retryStopsTold: new Set([...s.retryStopsTold, ...fresh.map(key)]) };
   for (const row of fresh) next = pushNotice(next, { kind: "send_failed", account, text: retryStoppedNotice(row) });
+  return next;
+}
+
+/**
+ * Say, once per window, what an edit of its draft did to a row: the message was withdrawn unsent, or went out as it was before
+ * the edit. The daemon words it (`draft_note`), so every client says the same.
+ */
+function tellDraftNotes(s: AppState, account: string, listing: OutboxListing): AppState {
+  const key = (row: OutboxRow) => `${account}#${row.id}`;
+  const fresh = listing.rows.filter((r) => r.draft_note && !s.draftNotesTold.has(key(r)));
+  if (fresh.length === 0) return s;
+  let next: AppState = { ...s, draftNotesTold: new Set([...s.draftNotesTold, ...fresh.map(key)]) };
+  for (const row of fresh) next = pushNotice(next, { kind: "send_failed", account, text: `Outbox row ${row.id}: ${row.draft_note}` });
   return next;
 }
 
@@ -347,6 +367,7 @@ function discardWarning(row: OutboxRow): string | null {
 /** The confirmation of a retry, or why the row cannot be retried. */
 export function retryDialog(account: string, row: OutboxRow): MutationDialog | string {
   if (row.discarded) return `Row ${row.id} was discarded, so it is not sent again; discard it to remove it`;
+  if (withdrawn(row)) return `Row ${row.id} holds the text from before its draft was edited; approve the draft and send it instead`;
   if (!retryable(row)) {
     return `Only a failed row, or one whose Sent copy is owed, can be retried; row ${row.id} is ${stateLabel(row).toLowerCase()}`;
   }

@@ -274,6 +274,9 @@ pub struct App {
     /// has said (PERSO-330), so each is said once; the desktop keeps the same
     /// set per window.
     pub retry_stops_told: std::collections::BTreeSet<(String, i64)>,
+    /// The outbox rows whose edited draft was said this session, by account
+    /// and row id ([`Self::tell_retry_stops`]).
+    pub draft_notes_told: std::collections::BTreeSet<(String, i64)>,
     pub last_save_dir: Option<PathBuf>,
 
     pub status_log: VecDeque<StatusEntry>,
@@ -558,6 +561,7 @@ impl App {
             holds: Vec::new(),
             held_checks: std::collections::BTreeMap::new(),
             retry_stops_told: std::collections::BTreeSet::new(),
+            draft_notes_told: std::collections::BTreeSet::new(),
             last_save_dir: None,
             status_log: VecDeque::new(),
             show_activity_log: true,
@@ -664,6 +668,7 @@ impl App {
             holds: Vec::new(),
             held_checks: std::collections::BTreeMap::new(),
             retry_stops_told: std::collections::BTreeSet::new(),
+            draft_notes_told: std::collections::BTreeSet::new(),
             last_save_dir: None,
             status_log: VecDeque::new(),
             show_activity_log: true,

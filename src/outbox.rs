@@ -345,6 +345,63 @@ impl OutboxRow {
                 .is_some_and(|envelope| envelope.retry_stopped.is_some())
     }
 
+    /// Whether the row was withdrawn unsent because its draft changed while
+    /// it waited ([`Envelope::withdrawn`]).
+    pub fn is_withdrawn(&self) -> bool {
+        self.state == OutboxState::Failed
+            && self
+                .envelope
+                .as_ref()
+                .is_some_and(|envelope| envelope.withdrawn.is_some())
+    }
+
+    /// Whether the message went out while a newer text of its draft stayed in
+    /// Drafts ([`Envelope::draft_kept`]).
+    pub fn kept_its_draft(&self) -> bool {
+        self.envelope
+            .as_ref()
+            .is_some_and(|envelope| envelope.draft_kept.is_some())
+    }
+
+    /// Whether the message went out, but not to every recipient (#0063): a
+    /// `done` row with a note, unless the note is only about its edited draft
+    /// ([`Envelope::draft_kept`]) or about the copy of a discarded row.
+    pub fn is_partial(&self) -> bool {
+        let short = self
+            .envelope
+            .as_ref()
+            .is_some_and(|envelope| envelope.partial_note().is_some());
+        self.state == OutboxState::Done
+            && self.last_error.is_some()
+            && !self.is_discarded()
+            && (short || !self.kept_its_draft())
+    }
+
+    /// What an edit of the draft did to the row, for the clients:
+    /// [`WITHDRAWN`] or [`DRAFT_KEPT`]. `None` once the user discarded it.
+    pub fn draft_note(&self) -> Option<&'static str> {
+        if self.is_discarded() {
+            None
+        } else if self.is_withdrawn() {
+            Some(WITHDRAWN)
+        } else {
+            self.kept_its_draft().then_some(DRAFT_KEPT)
+        }
+    }
+
+    /// The hash to compare the draft file with before this row is submitted,
+    /// `None` when the row is sent whatever its draft says: it records none,
+    /// some recipient has or may have the message, so withdrawing it could
+    /// make a second send reach the same people, or it is not waiting.
+    pub fn withdrawable_hash(&self) -> Option<&str> {
+        let envelope = self.envelope.as_ref()?;
+        let untouched = self.state == OutboxState::PendingSend
+            && self.submission_started_at.is_none()
+            && envelope.delivered.is_empty()
+            && !envelope.unclear;
+        envelope.draft_hash.as_deref().filter(|_| untouched)
+    }
+
     /// Whether the user discarded the row ([`Envelope::discarded`]).
     pub fn is_discarded(&self) -> bool {
         self.envelope
@@ -458,6 +515,23 @@ pub struct Envelope {
     /// after its discard ([`AppendOutcome::Refused`]), as a unix time: the
     /// week [`DISCARDED_FILING_SECS`] runs from here.
     pub first_refused: Option<i64>,
+    /// The hash of the draft the message was built from
+    /// ([`crate::send::draft_change::draft_hash`]): what a submission from
+    /// the outbox compares the draft file with, since the user may edit it
+    /// while the message waits. Absent on a row an older build queued and on
+    /// a message built from no draft, which are sent without the comparison.
+    pub draft_hash: Option<String>,
+    /// When the row was withdrawn unsent because its draft changed while it
+    /// waited ([`withdraw`]), as a unix time.
+    pub withdrawn: Option<i64>,
+    /// When the message went out although its draft had been edited since it
+    /// was built, as a unix time: the edited file stayed in Drafts
+    /// ([`note_draft_kept`]), and the row is listed until the user discards it.
+    pub draft_kept: Option<i64>,
+    /// Set by [`retry`] of a row that may have reached its recipients
+    /// ([`OutboxRow::may_be_delivered`]): the retry clears the marker that
+    /// said so, and the row must still not be withdrawn for its draft.
+    pub unclear: bool,
 }
 
 /// Two recipient strings that name the same recipient.
@@ -538,6 +612,19 @@ impl Envelope {
         if let Some(at) = self.first_refused {
             out.push_str(&format!("\ndiscard-refused:{at}"));
         }
+        if let Some(hash) = &self.draft_hash {
+            out.push_str("\ndraft-hash:");
+            out.push_str(&one_line(hash));
+        }
+        if let Some(at) = self.withdrawn {
+            out.push_str(&format!("\nwithdrawn:{at}"));
+        }
+        if let Some(at) = self.draft_kept {
+            out.push_str(&format!("\ndraft-kept:{at}"));
+        }
+        if self.unclear {
+            out.push_str("\nunclear:1");
+        }
         out
     }
 
@@ -573,6 +660,10 @@ impl Envelope {
                 }
                 "discarded" => env.discarded = addr.parse().ok(),
                 "discard-refused" => env.first_refused = addr.parse().ok(),
+                "draft-hash" => env.draft_hash = Some(addr.to_string()),
+                "withdrawn" => env.withdrawn = addr.parse().ok(),
+                "draft-kept" => env.draft_kept = addr.parse().ok(),
+                "unclear" => env.unclear = true,
                 _ => {}
             }
         }
@@ -963,11 +1054,41 @@ pub fn enqueue(
     .context("inserting the outbox row")?;
     let id = tx.last_insert_rowid();
     blobs.acquire(&tx, &hash, raw.len() as u64)?;
+    let unreferenced = drop_withdrawn(&tx, blobs, account, envelope)?;
     tx.commit().context("committing the outbox row")?;
+    unreferenced.remove();
     span.mark("committed");
 
     info!("[outbox] queued {message_id} as row {id} for {account}");
     Ok(id)
+}
+
+/// Delete the withdrawn rows of the draft `envelope` was built from
+/// ([`withdraw`]), which its new text just replaced in the outbox.
+fn drop_withdrawn(
+    conn: &rusqlite::Connection,
+    blobs: &BlobStore,
+    account: &str,
+    envelope: &Envelope,
+) -> Result<crate::store::Unreferenced> {
+    let Some(key) = envelope.draft_key.as_deref().map(one_line) else {
+        return Ok(crate::store::Unreferenced::default());
+    };
+    let mut unreferenced = crate::store::Unreferenced::default();
+    for row in rows_in_states(conn, account, "state = 'failed'")? {
+        let of_this_draft = row
+            .envelope
+            .as_ref()
+            .and_then(|envelope| envelope.draft_key.as_deref())
+            .is_some_and(|other| one_line(other) == key);
+        if !(row.is_withdrawn() && of_this_draft) {
+            continue;
+        }
+        conn.execute("DELETE FROM outbox WHERE id = ?1", [row.id])
+            .context("deleting a withdrawn outbox row")?;
+        unreferenced.absorb(blobs.release(conn, &row.raw_blob)?);
+    }
+    Ok(unreferenced)
 }
 
 /// The durable half of the admission gate (#0063).
@@ -1231,7 +1352,7 @@ pub fn set_graph_draft(store: &Store, id: i64, draft: Option<&str>) -> Result<()
 /// is a question to put to the server rather than a reason to park the row
 /// ([`crate::graph_send::resume_rows`]).
 pub fn pending_send_rows(store: &Store, account: &str) -> Result<Vec<OutboxRow>> {
-    rows_in_states(store, account, "state = 'pending_send'")
+    rows_in_states(store.conn(), account, "state = 'pending_send'")
 }
 
 /// Record what SMTP did. The only transition out of `pending_send`.
@@ -1665,12 +1786,11 @@ fn finish_done(
     // `done` clears the error it took to get here, with one exception: a
     // message some recipients never got keeps that note for good, because it
     // is the only place the user is ever told (#0063).
+    // So does one whose edited draft stayed in Drafts, read from the row as it
+    // is now, since an APPEND takes long enough for the note to land meanwhile.
     // A row the user discarded is not listed again for it.
-    let note = row
-        .envelope
-        .as_ref()
-        .filter(|_| !row.is_discarded())
-        .and_then(Envelope::partial_note);
+    let current = load(store, row.id)?.unwrap_or_else(|| row.clone());
+    let note = done_note(&current);
     let tx = store
         .conn()
         .unchecked_transaction()
@@ -1686,6 +1806,15 @@ fn finish_done(
     unreferenced.remove();
     crate::contacts::window::owe(&contacts, blind_recipients(row));
     Ok(())
+}
+
+/// What a `done` row still has to say ([`unfinished_rows`]): who never got its
+/// message, and that a newer text of its draft was not sent with it.
+fn done_note(row: &OutboxRow) -> Option<String> {
+    let envelope = row.envelope.as_ref().filter(|_| !row.is_discarded())?;
+    let kept = envelope.draft_kept.map(|_| DRAFT_KEPT.to_string());
+    let notes: Vec<String> = envelope.partial_note().into_iter().chain(kept).collect();
+    (!notes.is_empty()).then(|| notes.join("; "))
 }
 
 /// The Bcc recipients of a finished row, one observation each: the Sent copy
@@ -1800,25 +1929,32 @@ fn discard_loaded(store: &Store, blobs: &BlobStore, row: OutboxRow, graph: bool)
     if still_held {
         unreferenced = blobs.release(&tx, &row.raw_blob)?;
         if graph {
-            tx.execute(
-                &format!(
-                    "INSERT INTO {} (account, message_id, graph_draft, created)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    crate::store::schema::GRAPH_CLEANUPS_TABLE
-                ),
-                rusqlite::params![
-                    row.account,
-                    row.message_id,
-                    row.envelope.as_ref().and_then(|e| e.graph_draft.clone()),
-                    unix_now()
-                ],
-            )
-            .context("recording the Graph cleanup of a discarded row")?;
+            let graph_draft = row.envelope.as_ref().and_then(|e| e.graph_draft.clone());
+            owe_graph_cleanup(&tx, &row, graph_draft)?;
         }
     }
     tx.commit().context("committing the outbox discard")?;
     unreferenced.remove();
     Ok(kept)
+}
+
+/// Record that the server may keep a draft of `row`, which left the outbox
+/// unsent, for the next Graph resume to remove ([`ServerCleanup`]).
+fn owe_graph_cleanup(
+    conn: &rusqlite::Connection,
+    row: &OutboxRow,
+    graph_draft: Option<String>,
+) -> Result<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO {} (account, message_id, graph_draft, created)
+             VALUES (?1, ?2, ?3, ?4)",
+            crate::store::schema::GRAPH_CLEANUPS_TABLE
+        ),
+        rusqlite::params![row.account, row.message_id, graph_draft, unix_now()],
+    )
+    .context("recording the Graph cleanup of a row that left the outbox")?;
+    Ok(())
 }
 
 /// Whether some recipient may hold the message of `row`: one took it, the
@@ -1997,7 +2133,17 @@ pub fn discarded_refusal(row: &OutboxRow) -> Option<String> {
 /// says so ([`discarded_refusal`]); one that ended otherwise (given up, or
 /// parked by a store rebuild that could not read its state) is the user's
 /// to drop with a discard.
+///
+/// Nor can a row withdrawn because its draft changed ([`withdraw`]): its text
+/// is the one the user replaced.
 pub fn retry_refusal(row: &OutboxRow) -> Option<String> {
+    if row.is_withdrawn() {
+        return Some(format!(
+            "outbox row {} holds the text from before its draft was edited, so it is not sent \
+             again; approve the draft and send it, or discard the row to remove it",
+            row.id
+        ));
+    }
     if !row.is_discarded() {
         return None;
     }
@@ -2250,7 +2396,7 @@ pub fn load_by_message_id(
 /// Every row in a non-terminal state, oldest first.
 pub fn open_rows(store: &Store, account: &str) -> Result<Vec<OutboxRow>> {
     rows_in_states(
-        store,
+        store.conn(),
         account,
         "state IN ('pending_send', 'sent_pending_append')",
     )
@@ -2259,7 +2405,7 @@ pub fn open_rows(store: &Store, account: &str) -> Result<Vec<OutboxRow>> {
 /// Every row not `done` yet, oldest first: queued, sent with its copy still
 /// to file, or parked in `failed`.
 pub fn undone_rows(store: &Store, account: &str) -> Result<Vec<OutboxRow>> {
-    rows_in_states(store, account, "state <> 'done'")
+    rows_in_states(store.conn(), account, "state <> 'done'")
 }
 
 /// Every row that still has something to say, oldest first: what
@@ -2276,7 +2422,7 @@ pub fn undone_rows(store: &Store, account: &str) -> Result<Vec<OutboxRow>> {
 /// do with it ([`discard`]).
 pub fn unfinished_rows(store: &Store, account: &str) -> Result<Vec<OutboxRow>> {
     let mut rows = rows_in_states(
-        store,
+        store.conn(),
         account,
         "(state <> 'done' OR last_error IS NOT NULL)",
     )?;
@@ -2284,8 +2430,12 @@ pub fn unfinished_rows(store: &Store, account: &str) -> Result<Vec<OutboxRow>> {
     Ok(rows)
 }
 
-fn rows_in_states(store: &Store, account: &str, predicate: &str) -> Result<Vec<OutboxRow>> {
-    let mut stmt = store.conn().prepare_cached(&format!(
+fn rows_in_states(
+    conn: &rusqlite::Connection,
+    account: &str,
+    predicate: &str,
+) -> Result<Vec<OutboxRow>> {
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT id, account, target_mailbox, message_id, raw_blob, state, attempts,
                 last_error, appended_uid, created, updated, submission_started_at,
                 envelope
@@ -2458,6 +2608,93 @@ fn stop_retrying(store: &Store, row: &OutboxRow, now: i64) -> Result<()> {
     Ok(())
 }
 
+/// What the user reads about a row [`withdraw`] took back.
+pub const WITHDRAWN: &str = "not sent, because its draft was edited while it waited in the \
+     outbox; the draft is in Drafts without its approval, and approving and sending it again \
+     sends the new text";
+
+/// What the user reads about a row whose edited draft stayed in Drafts
+/// ([`note_draft_kept`]).
+pub const DRAFT_KEPT: &str = "the version from before the last edit of its draft was sent; the \
+     edited draft is in Drafts without its approval";
+
+/// Withdraw `row`, whose draft the user edited while it waited: `failed` with
+/// no marker, so it neither goes out nor blocks a send of the edited draft,
+/// and listed with [`WITHDRAWN`] until the draft is sent again ([`enqueue`])
+/// or the user discards it. Refused, `false`, when a submission took the row
+/// since it was read.
+pub fn withdraw(store: &Store, row: &OutboxRow, now: i64) -> Result<bool> {
+    let Some(mut envelope) = row.envelope.clone() else {
+        return Ok(false);
+    };
+    envelope.withdrawn = Some(now);
+    envelope.unsent = Vec::new();
+    envelope.unsent_at = None;
+    let graph_draft = envelope.graph_draft.take();
+    let tx = store
+        .conn()
+        .unchecked_transaction()
+        .context("opening the outbox withdrawal transaction")?;
+    let changed = tx
+        .execute(
+            "UPDATE outbox SET state = 'failed', last_error = ?2, envelope = ?3, updated = ?4
+             WHERE id = ?1 AND state = 'pending_send' AND submission_started_at IS NULL",
+            rusqlite::params![row.id, WITHDRAWN, envelope.encode(), now],
+        )
+        .context("withdrawing a send whose draft changed")?
+        == 1;
+    if changed && graph_draft.is_some() {
+        owe_graph_cleanup(&tx, row, graph_draft)?;
+    }
+    tx.commit().context("committing the outbox withdrawal")?;
+    if changed {
+        warn!(
+            "[outbox] row {} ({}) was withdrawn unsent: its draft was edited while it waited",
+            row.id, row.message_id
+        );
+    }
+    Ok(changed)
+}
+
+/// Record why row `id` keeps waiting although it was due: its state, attempts
+/// and clock stay, so the next drain looks at it again.
+pub fn note_waiting(store: &Store, id: i64, reason: &str) -> Result<()> {
+    store
+        .conn()
+        .execute(
+            "UPDATE outbox SET last_error = ?2 WHERE id = ?1 AND state = 'pending_send'",
+            rusqlite::params![id, reason],
+        )
+        .context("recording why an outbox row waits")?;
+    Ok(())
+}
+
+/// Record on row `id` that its message went out while a newer text of its
+/// draft stayed in Drafts, so every client lists the row with [`DRAFT_KEPT`]
+/// until the user discards it.
+pub fn note_draft_kept(store: &Store, id: i64) -> Result<()> {
+    let Some(mut row) = load(store, id)? else {
+        return Ok(());
+    };
+    let Some(envelope) = row.envelope.as_mut() else {
+        return Ok(());
+    };
+    envelope.draft_kept = Some(unix_now());
+    let encoded = envelope.encode();
+    // A row still to file its copy gets the note once it is `done`
+    // ([`finish_done`]); its clock stays, which its backoff is counted from.
+    store
+        .conn()
+        .execute(
+            "UPDATE outbox SET envelope = ?2,
+             last_error = CASE WHEN state = 'done' THEN ?3 ELSE last_error END
+             WHERE id = ?1",
+            rusqlite::params![id, encoded, done_note(&row)],
+        )
+        .context("recording that an edited draft was kept")?;
+    Ok(())
+}
+
 /// Re-arm a `failed` row for one more submission.
 ///
 /// The operator's half of the exactly-once rule: automatic recovery cannot know
@@ -2482,6 +2719,7 @@ pub fn retry(store: &Store, id: i64) -> Result<()> {
             unsent: Vec::new(),
             unsent_at: None,
             retry_stopped: None,
+            unclear: envelope.unclear || row.may_be_delivered(),
             ..envelope.clone()
         }
         .encode()
@@ -2510,8 +2748,8 @@ pub fn retry(store: &Store, id: i64) -> Result<()> {
 pub struct OutboxCounts {
     pub open: usize,
     pub failed: usize,
-    /// Rows that are `done` and still carry a note: the message went out, but
-    /// not to every recipient it was addressed to (#0063). Parked in the sense
+    /// Rows whose message went out, but not to every recipient it was
+    /// addressed to (#0063, [`OutboxRow::is_partial`]). Parked in the sense
     /// that only a human can close them, by reading the row and discarding it.
     pub partial: usize,
     /// Rows the user discarded that still file their copy in the server's
@@ -2529,7 +2767,7 @@ impl OutboxCounts {
 pub fn counts(store: &Store, account: &str) -> Result<OutboxCounts> {
     let mut counts = OutboxCounts::default();
     let rows = rows_in_states(
-        store,
+        store.conn(),
         account,
         "(state <> 'done' OR last_error IS NOT NULL)",
     )?;
@@ -2539,9 +2777,11 @@ pub fn counts(store: &Store, account: &str) -> Result<OutboxCounts> {
             _ if row.is_record() => {}
             _ if row.is_filing() => counts.filing += 1,
             OutboxState::Failed => counts.failed += 1,
-            // A discarded row given up on is the user's to read and drop.
-            OutboxState::Done if row.is_discarded() => counts.failed += 1,
-            OutboxState::Done => counts.partial += 1,
+            OutboxState::Done if row.is_partial() => counts.partial += 1,
+            // A discarded row given up on, or a sent one whose edited draft
+            // stayed in Drafts, is the user's to read and drop: counted here,
+            // since a client that starts reads the outbox for this count.
+            OutboxState::Done => counts.failed += 1,
             OutboxState::PendingSend | OutboxState::SentPendingAppend => counts.open += 1,
         }
     }

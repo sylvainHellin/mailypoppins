@@ -539,6 +539,17 @@ pub fn outbox_retry_stopped_notice(account: &str, row: &OutboxRow) -> String {
     )
 }
 
+/// The notice of a row whose draft was edited while it waited or went out
+/// (`OutboxRow::draft_note`), where no outbox is listed: the TUI's activity
+/// log. `None` for every other row.
+pub fn outbox_draft_notice(account: &str, row: &OutboxRow) -> Option<String> {
+    let note = row.draft_note.as_deref()?;
+    Some(format!(
+        "Outbox row {} of {account} ({}): {note}",
+        row.id, row.message_id
+    ))
+}
+
 /// One row and everything indented under it.
 fn outbox_row_lines(row: &OutboxRow) -> Vec<String> {
     outbox_row_lines_at(row, chrono::Utc::now().timestamp())
@@ -555,6 +566,8 @@ fn outbox_row_lines_at(row: &OutboxRow, now: i64) -> Vec<String> {
         "partial"
     } else if retrying.is_some() {
         "retrying"
+    } else if row.draft_note.is_some() && row.state == "done" {
+        "sent"
     } else {
         &row.state
     };
@@ -597,14 +610,21 @@ fn outbox_row_lines_at(row: &OutboxRow, now: i64) -> Vec<String> {
         lines.push(format!("        never delivered to: {address} ({reason})"));
     }
     // A `done` row owes nobody anything more, whatever its envelope still lists:
-    // the submission is over and the note above says who missed out.
-    if !row.outstanding.is_empty() && row.state != "done" {
+    // the submission is over and the note above says who missed out. A row
+    // withdrawn for its edited draft is not delivered at all.
+    let withdrawn = row.draft_note.is_some() && row.state == "failed";
+    if !row.outstanding.is_empty() && row.state != "done" && !withdrawn {
         lines.push(format!(
             "        still to deliver to: {}",
             row.outstanding.join(", ")
         ));
     }
-    if let Some(error) = row.last_error.as_deref() {
+    let mut error = row.last_error.as_deref();
+    if let Some(note) = row.draft_note.as_deref() {
+        lines.push(format!("        {note}"));
+        error = error.filter(|error| *error != note);
+    }
+    if let Some(error) = error {
         let label = if row.partial {
             "outcome:"
         } else {
@@ -1638,6 +1658,7 @@ mod tests {
             retry_at: None,
             retry_until: None,
             retry_stopped: false,
+            draft_note: None,
         }
     }
 
@@ -1693,6 +1714,36 @@ mod tests {
         assert!(!outbox_row_lines_at(&failed_row(false), queued)
             .iter()
             .any(|line| line.contains("retrying")));
+    }
+
+    /// A row whose draft was edited says once what became of it, offers no
+    /// retry, and is named in the notice; a sent one reads `sent`, never
+    /// `done` or `partial`.
+    #[test]
+    fn a_row_whose_draft_was_edited_says_what_became_of_it() {
+        use super::{outbox_draft_notice, outbox_row_lines_at};
+        let withdrawn = mp_protocol::send::OutboxRow {
+            last_error: Some("not sent, edited".to_string()),
+            draft_note: Some("not sent, edited".to_string()),
+            ..failed_row(false)
+        };
+        let lines = outbox_row_lines_at(&withdrawn, 0);
+        assert!(lines[0].contains(" failed "), "{lines:#?}");
+        let said: Vec<&String> = lines.iter().filter(|l| l.contains("edited")).collect();
+        assert_eq!(said, ["        not sent, edited"], "{lines:#?}");
+        for wrong in ["mp outbox retry", "still to deliver"] {
+            assert!(!lines.iter().any(|l| l.contains(wrong)), "{lines:#?}");
+        }
+        let notice = outbox_draft_notice("work", &withdrawn).expect("a notice");
+        assert!(notice.starts_with("Outbox row 7 of work ("), "{notice}");
+        assert!(notice.ends_with("): not sent, edited"), "{notice}");
+        assert_eq!(outbox_draft_notice("work", &failed_row(false)), None);
+
+        let kept = mp_protocol::send::OutboxRow {
+            state: "done".to_string(),
+            ..withdrawn
+        };
+        assert!(outbox_row_lines_at(&kept, 0)[0].contains(" sent "));
     }
 
     /// PERSO-330: a send that reached no server says it is not sent yet and

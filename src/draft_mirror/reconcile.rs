@@ -600,7 +600,8 @@ pub async fn reconcile<F: DraftsFolder>(
         let row = rows
             .get(&local.id)
             .filter(|row| row.mailbox == mailbox && row.uidvalidity == info.uidvalidity);
-        if in_flight(mirror, local) {
+        let flight = flight(mirror, local);
+        if flight == Flight::Submitting {
             continue;
         }
 
@@ -610,6 +611,11 @@ pub async fn reconcile<F: DraftsFolder>(
                 // land: the owed-push scan queues it.
                 continue;
             };
+            if row.claiming.is_some() && flight == Flight::Waiting {
+                // The claim of the send that waits: its draft is not absent,
+                // and no copy is there to pull.
+                continue;
+            }
             if row.claiming.is_some() {
                 // A send's claim that did not settle may have taken the copy
                 // itself: never retired as sent elsewhere. Once two
@@ -652,6 +658,8 @@ pub async fn reconcile<F: DraftsFolder>(
                     )
                     .await?;
                 }
+                // The draft of a queued mail is retired by its submission.
+                None if flight == Flight::Waiting => {}
                 None => {
                     absent.insert(local.id.clone());
                     if draft_sync::note_absent(
@@ -975,21 +983,46 @@ async fn settle_older<F: DraftsFolder>(
     Ok(())
 }
 
-/// Whether a send of `local` is in flight, which no pull may change under it:
-/// an open outbox row, or an armed undo-send hold.
-fn in_flight(mirror: &Mirror<'_>, local: &LocalDraft) -> bool {
+/// What a send of a draft leaves the reconcile to do with it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flight {
+    /// No send holds the draft.
+    None,
+    /// Its message waits in the outbox and reached nobody. A pull goes
+    /// through: the outbox compares the draft with the message before it
+    /// submits it ([`crate::outbox::OutboxRow::withdrawable_hash`]), so an
+    /// edit made on another machine keeps the old text from going out.
+    Waiting,
+    /// A send is under way, or an undo-send hold is armed: no pull may change
+    /// the draft under it.
+    Submitting,
+}
+
+fn flight(mirror: &Mirror<'_>, local: &LocalDraft) -> Flight {
     let approved = local.draft.frontmatter.status == EmailStatus::Approved;
     if super::holds::is_held(&mirror.account.name, &local.id, approved) {
-        return true;
+        return Flight::Submitting;
     }
     let keys = [
         format!("id:{}", local.id),
         format!("path:{}", local.path.display()),
     ];
-    matches!(
-        crate::outbox::active_submission_for_draft(mirror.store, &mirror.account.name, &keys),
-        Ok(Some(_))
-    )
+    let store = mirror.store;
+    let Ok(Some((id, _))) =
+        crate::outbox::active_submission_for_draft(store, &mirror.account.name, &keys)
+    else {
+        return Flight::None;
+    };
+    let waits = !crate::outbox::LiveSubmission::is_held(store, id)
+        && crate::outbox::load(store, id)
+            .ok()
+            .flatten()
+            .is_some_and(|row| row.withdrawable_hash().is_some());
+    if waits {
+        Flight::Waiting
+    } else {
+        Flight::Submitting
+    }
 }
 
 /// The copy that changed under a draft whose row named an older one: pulled

@@ -555,6 +555,48 @@ fn a_hold_nobody_cancels_fires_and_retires_the_draft() {
 // 4. The sender goes away and somebody else is still watching
 // ---------------------------------------------------------------------------
 
+/// A draft edited during its countdown, in an editor say, is not the text the
+/// user pressed send on: neither text goes out, the edit stays, and the draft
+/// waits for a new approval. One draft and the approved batch alike.
+#[test]
+fn a_draft_edited_during_its_countdown_is_not_sent() {
+    for method in ["send.draft", "send.approved"] {
+        let tmp = tempfile::tempdir().expect("a temporary hold root");
+        let root = tmp.path();
+        seed(root, HOLD_SECS);
+        let (wire, daemon) = start_wired(root);
+
+        let (settled, status) = block_on(async {
+            let mut a = tui_client(root).await;
+            let mut params = json!({ "account": fixture::ACCOUNT, "hold": true });
+            if method == "send.draft" {
+                params["id"] = json!(fixture::APPROVED);
+            }
+            let path = fixture::drafts_dir(root, fixture::ACCOUNT).join(fixture::APPROVED_FILE);
+            a.call(method, params).await.expect("the send is admitted");
+            await_kind(&mut a, "send.hold_started").await;
+            let text = std::fs::read_to_string(&path).expect("the draft");
+            std::fs::write(&path, format!("{text}\nOne more line.\n")).expect("the edit");
+            await_kind(&mut a, "send.hold_fired").await;
+            tokio::time::sleep(past_the_window()).await;
+            let status = draft_status(&mut a, fixture::ACCOUNT, fixture::APPROVED).await;
+            (std::fs::read_to_string(&path), status)
+        });
+
+        assert!(
+            draft_submissions(&wire).is_empty(),
+            "{method}: the edited text went out unapproved: {:?}",
+            wire.submissions()
+        );
+        assert!(
+            settled.expect("the draft stays").contains("One more line."),
+            "{method}: the edit is kept"
+        );
+        assert_eq!(status.as_deref(), Some("draft"), "{method}");
+        daemon.stop();
+    }
+}
+
 /// A sends, A's window closes, B is still connected: the hold fires.
 ///
 /// The opposite failure to the parity gate's fifth oracle, and the one that

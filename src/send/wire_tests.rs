@@ -46,6 +46,7 @@ fn built(id: &str, recipients: &[&str]) -> BuiltMessage {
             .collect(),
         from: "me@example.com".to_string(),
         draft_key: None,
+        draft_hash: None,
         server_copy: None,
     }
 }

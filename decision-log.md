@@ -1001,3 +1001,11 @@ Why: the worker "List patch completeness" of the performance campaign ran 58M to
 Rule: the "Build and test" section of `AGENTS.md`.
 Source: Sylvain's question in the session following the 2026-12-12 reflect, 12 Dec 2026.
 Status: accepted
+
+## 2026-12-25 - A draft edited while its message waits in the outbox withdraws that message and has to be approved again
+
+Why: the outbox holds the bytes of the moment the user pressed send, so its retry sent the old text and then retired the edited draft as sent, which lost the edit; the wrong version must never go out, and the new one goes out only once Sylvain approves it.
+How: the outbox row records a hash of what a recipient would notice of the draft, and a submission from the outbox compares the draft with it first; the withdrawn row stays listed with its reason until the draft is sent again or the row is discarded. A row some recipient has or may have keeps the older rules, since a second send could reach the same people. An edit during the undo-send countdown stops the send the same way, and an edit during the submission keeps the draft, unapproved and under a new `id:`.
+Rejected: sending the stored version and keeping the edited draft beside it (the wrong text still goes out); sending the edited text in place of the stored one (a text nobody approved).
+Source: Sylvain's answer on the findings page, 2026-12-25.
+Status: accepted

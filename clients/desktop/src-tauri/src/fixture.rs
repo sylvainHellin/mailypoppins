@@ -3532,6 +3532,7 @@ impl State {
                     retry_at: None,
                     retry_until: None,
                     retry_stopped: false,
+                    draft_note: None,
                 });
             }
         }
@@ -3770,6 +3771,7 @@ impl State {
             retry_at: None,
             retry_until: None,
             retry_stopped: false,
+            draft_note: None,
         };
         let mut sent_copy = SentCopy::Filed;
         match simulation {
@@ -6429,6 +6431,7 @@ impl Fixture {
                 retry_at: None,
                 retry_until: None,
                 retry_stopped: false,
+                draft_note: None,
             };
             let outbox = s.outbox.entry(account.clone()).or_default();
             outbox.ever_used = true;
@@ -6574,6 +6577,7 @@ impl Fixture {
                 retry_at: None,
                 retry_until: None,
                 retry_stopped: false,
+                draft_note: None,
             };
             let outbox = s.outbox.entry(account.clone()).or_default();
             outbox.ever_used = true;

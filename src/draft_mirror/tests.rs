@@ -2413,6 +2413,117 @@ fn a_pull_waits_for_an_armed_undo_send_hold() {
         .contains("Server text"));
 }
 
+/// Queue the message of the draft at `path` as an offline send leaves it, its
+/// hash recorded, and return the row.
+fn queued_from(store: &Store, path: &Path) -> i64 {
+    let draft = crate::draft::parse_email_draft(path).unwrap();
+    let id = draft.frontmatter.id.clone().unwrap();
+    crate::outbox::enqueue(
+        store,
+        &BlobStore::for_account("tum"),
+        "tum",
+        None,
+        "<queued@tum.de>",
+        b"Message-ID: <queued@tum.de>\r\nSubject: Angebot\r\n\r\nbody\r\n",
+        &crate::outbox::Envelope {
+            from: "me@tum.de".to_string(),
+            recipients: vec![(
+                "robin@example.com".to_string(),
+                crate::send::RecipientRole::To,
+            )],
+            draft_key: Some(format!("id:{id}")),
+            draft_hash: Some(crate::send::draft_change::draft_hash(&draft)),
+            ..crate::outbox::Envelope::default()
+        },
+    )
+    .unwrap()
+}
+
+/// What the outbox decides on row `id` right before it submits it.
+fn gate(store: &Store, id: i64) -> crate::send::draft_change::Gate {
+    crate::send::draft_change::before_submission(
+        &crate::config::drafts_dir("tum"),
+        store,
+        &crate::outbox::load(store, id).unwrap().unwrap(),
+        crate::outbox::unix_now(),
+    )
+}
+
+/// A mail that waits in the outbox does not hold back the edit made to its
+/// draft on the other machine: the pull lands, and the old text is withdrawn.
+#[test]
+fn an_edit_from_the_other_machine_withdraws_a_mail_that_waits_in_the_outbox() {
+    let mut folder = FakeFolder::default();
+    let mac = Machine::new();
+    let home = Machine::new();
+    let path = {
+        let _guard = mac.enter();
+        Fixture::write_in_current("angebot", "d1", "", "1000 EUR")
+    };
+    mac.drain(&mut folder);
+    assert_eq!(home.reconcile(&mut folder).imported, 1);
+    let row = {
+        let _guard = mac.enter();
+        queued_from(&mac.store, &path)
+    };
+    {
+        let _guard = home.enter();
+        let there = find_local("tum", "d1").unwrap().path;
+        let text = std::fs::read_to_string(&there).unwrap();
+        std::fs::write(&there, text.replace("1000", "2000")).unwrap();
+        approve(&there);
+    }
+    home.drain(&mut folder);
+
+    assert_eq!(mac.reconcile(&mut folder).pulled, 1);
+    let _guard = mac.enter();
+    assert_eq!(
+        gate(&mac.store, row),
+        crate::send::draft_change::Gate::Withdrawn
+    );
+    let draft = crate::draft::parse_email_draft(&path).unwrap();
+    assert!(draft.body_markdown.contains("2000 EUR"));
+    assert_eq!(draft.frontmatter.status, crate::types::EmailStatus::Draft);
+}
+
+/// The mirror writing the same draft anew, approved on the other machine, is
+/// no edit, and a copy gone from the server retires no draft whose mail waits.
+#[test]
+fn a_mirror_pass_without_an_edit_leaves_a_waiting_mail_to_be_sent() {
+    let mut folder = FakeFolder::default();
+    let mac = Machine::new();
+    let home = Machine::new();
+    let path = {
+        let _guard = mac.enter();
+        Fixture::write_in_current("angebot", "d1", "", "1000 EUR")
+    };
+    mac.drain(&mut folder);
+    assert_eq!(home.reconcile(&mut folder).imported, 1);
+    let row = {
+        let _guard = mac.enter();
+        queued_from(&mac.store, &path)
+    };
+    {
+        let _guard = home.enter();
+        approve(&find_local("tum", "d1").unwrap().path);
+    }
+    home.drain(&mut folder);
+    assert_eq!(mac.reconcile(&mut folder).pulled, 1);
+    {
+        let _guard = mac.enter();
+        assert_eq!(
+            gate(&mac.store, row),
+            crate::send::draft_change::Gate::Submit
+        );
+    }
+
+    folder.remove(folder.live()[0].uid);
+    for _ in 0..3 {
+        assert_eq!(mac.reconcile(&mut folder).retired, 0);
+    }
+    assert!(path.exists());
+}
+
 /// `raw` as Proton Bridge stores an APPEND: without mp's own headers.
 fn without_mp_headers(raw: &[u8]) -> Vec<u8> {
     let text = String::from_utf8_lossy(raw);

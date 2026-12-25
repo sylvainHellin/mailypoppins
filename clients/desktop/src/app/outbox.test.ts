@@ -7,6 +7,7 @@ import { cursorRow, hiddenByOutbox, outboxRows, outboxSummary, queueDepth, queue
 import { initialState, isStale, type AppState } from "@/app/state";
 import { fixtures, outboxListing, mock, resetMock } from "@/test/tauri-mock";
 import { GUI_ENTRIES, paletteEntries, type ActionId } from "@/keymap/catalog";
+import { rowNotes } from "@/components/outbox/OutboxView";
 import type { OperationStatus, OutboxListing, OutboxRow } from "@/protocol/types";
 import { flatState } from "@/test/prefs";
 
@@ -356,6 +357,24 @@ describe("a send the outbox retries on its own", () => {
     s = run(s, { type: "gui_event", event: { type: "rebootstrapped", cause: "resync", bootstrap: failedOnWork } });
     s = run(s, { type: "outbox_loaded", account: "work", gen: s.outbox.work.gen, listing: listing("work", [stoppedRow(5)]) });
     expect(stops(s)).toHaveLength(1);
+  });
+
+  it("says once what an edit of its draft did to a row, and sends no withdrawn row again", () => {
+    const note = "not sent, because its draft was edited while it waited in the outbox";
+    const withdrawnRow = row(5, { may_be_delivered: false, last_error: note, draft_note: note });
+    const keptRow = row(6, { state: "done", last_error: "the earlier version was sent", draft_note: "the earlier version was sent" });
+    let s = opened([]);
+    for (const seq of [701, 702]) {
+      s = run(s, invalidate("outbox:work", seq));
+      s = run(s, { type: "outbox_loaded", account: "work", gen: s.outbox.work.gen, listing: listing("work", [withdrawnRow, keptRow]) });
+      expect(stops(s).map((n) => n.text)).toEqual([`Outbox row 5: ${note}`, "Outbox row 6: the earlier version was sent"]);
+    }
+    expect(stateLabel(withdrawnRow)).toBe("Not sent");
+    expect(stateLabel(keptRow)).toBe("Sent");
+    expect(retryDialog("work", withdrawnRow)).toMatch(/approve the draft and send it instead$/);
+    const notes = rowNotes(withdrawnRow);
+    expect(notes.filter((n) => /edited/.test(n))).toEqual([expect.stringMatching(/^Not sent, because its draft was edited/)]);
+    expect(notes.join()).not.toMatch(/Still to deliver/);
   });
 
   it("counts the day in the daemon's hours", () => {

@@ -72,7 +72,7 @@ use crate::graph::{
     MIME_SEND_MAX_BASE64_BYTES,
 };
 use crate::outbox::{self, OutboxRow, SubmitOutcome};
-use crate::send::{graph_mime, BuiltMessage, RecipientRole};
+use crate::send::{draft_change, graph_mime, BuiltMessage, RecipientRole};
 use crate::store::{BlobStore, Store};
 
 /// How long after its delivering request a Graph submission with no verdict
@@ -632,7 +632,7 @@ pub async fn resume_rows<A: GraphSendApi>(
                 if row.updated + outbox::backoff_secs(row.attempts) > now {
                     continue;
                 }
-                resubmit(store, blobs, &row, api).await
+                resubmit(store, blobs, drafts, &row, now, api).await
             }
             Some(started) => settle_unconfirmed(store, blobs, &row, started, now, api).await,
         };
@@ -723,7 +723,9 @@ async fn discard_all<A: GraphSendApi>(api: &A, drafts: &[String]) {
 async fn resubmit<A: GraphSendApi>(
     store: &Store,
     blobs: &BlobStore,
+    drafts: &std::path::Path,
     row: &OutboxRow,
+    now: i64,
     api: &A,
 ) -> Result<()> {
     let Some(envelope) = row.envelope.clone().filter(|e| e.is_submittable()) else {
@@ -791,6 +793,15 @@ async fn resubmit<A: GraphSendApi>(
     }
     outbox::set_graph_draft(store, row.id, None)?;
 
+    // After the lookups above: they are what shows that nothing of the row
+    // went out, and a withdrawal may then leave nothing on the server.
+    let Some(row) = &outbox::load(store, row.id)? else {
+        return Ok(());
+    };
+    if draft_change::before_submission(drafts, store, row, now) != draft_change::Gate::Submit {
+        return Ok(());
+    }
+
     let raw = blobs
         .read(&row.raw_blob)
         .with_context(|| format!("reading the queued message of outbox row {}", row.id))?;
@@ -800,6 +811,7 @@ async fn resubmit<A: GraphSendApi>(
         recipients: envelope.recipients.clone(),
         from: envelope.from.clone(),
         draft_key: envelope.draft_key.clone(),
+        draft_hash: envelope.draft_hash.clone(),
         server_copy: None,
     };
     let plan = match plan(&built) {

@@ -38,8 +38,9 @@ impl Outbox {
         }
     }
 
-    /// The approved draft file a message keyed `id:<id>` was built from.
-    fn write_draft(&self, id: &str) -> std::path::PathBuf {
+    /// The approved draft file `built`, keyed `id:<id>`, stands for: its
+    /// message records the hash of this file, as a build from it would.
+    fn write_draft(&self, id: &str, built: &mut BuiltMessage) -> std::path::PathBuf {
         let path = self.drafts.join(format!("{id}.md"));
         std::fs::write(
             &path,
@@ -48,6 +49,8 @@ impl Outbox {
             ),
         )
         .unwrap();
+        let draft = crate::draft::parse_email_draft(&path).unwrap();
+        built.draft_hash = Some(crate::send::draft_change::draft_hash(&draft));
         path
     }
 
@@ -64,6 +67,7 @@ impl Outbox {
                 from: built.from.clone(),
                 recipients: built.recipients.clone(),
                 draft_key: built.draft_key.clone(),
+                draft_hash: built.draft_hash.clone(),
                 ..Default::default()
             },
         )
@@ -634,8 +638,8 @@ async fn a_json_send_that_never_took_sends_the_same_draft() {
 #[tokio::test]
 async fn a_resumed_send_retires_its_draft_file() {
     let outbox = Outbox::new();
-    let built = large_reply("retire-after-resume");
-    let file = outbox.write_draft("retire-after-resume");
+    let mut built = large_reply("retire-after-resume");
+    let file = outbox.write_draft("retire-after-resume", &mut built);
     let id = outbox.enqueue(&built);
     let graph = FakeGraph::with_fault(Step::Attach, Fault::Refuse);
 
@@ -652,13 +656,38 @@ async fn a_resumed_send_retires_its_draft_file() {
     assert!(!file.exists(), "the sent draft is retired");
 }
 
+/// A draft edited while its Graph message waits stops that message: nothing
+/// is sent, the staged draft it had made on the server goes, and the file
+/// waits for a new approval.
+#[tokio::test]
+async fn a_draft_edited_while_its_graph_send_waits_withdraws_it() {
+    let outbox = Outbox::new();
+    let mut built = large_reply("edited-while-waiting");
+    let file = outbox.write_draft("edited-while-waiting", &mut built);
+    let id = outbox.enqueue(&built);
+    let graph = FakeGraph::with_fault(Step::Attach, Fault::HangBefore);
+    crash(outbox.live(id, &built, &graph)).await;
+    assert_eq!(graph.drafts().len(), 1, "a staged draft was left behind");
+
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("Body.", "Another body.")).unwrap();
+    outbox.resume(outbox::unix_now(), &graph).await;
+    outbox.resume(after_backoff(), &graph).await;
+
+    assert!(graph.sent().is_empty(), "the old text went out");
+    assert!(graph.drafts().is_empty(), "no orphan draft");
+    assert!(outbox.row(id).is_withdrawn());
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(kept.contains("Another body.") && kept.contains("status: draft"));
+}
+
 /// An unconfirmed send found in Sent Items by the resume retires the file
 /// too, and a row still unsettled leaves it alone.
 #[tokio::test]
 async fn an_unconfirmed_send_found_in_sent_items_retires_its_draft_file() {
     let outbox = Outbox::new();
-    let built = small_message("retire-unconfirmed");
-    let file = outbox.write_draft("retire-unconfirmed");
+    let mut built = small_message("retire-unconfirmed");
+    let file = outbox.write_draft("retire-unconfirmed", &mut built);
     let id = outbox.enqueue(&built);
     let graph = FakeGraph::with_fault(Step::SendMime, Fault::Gateway);
 

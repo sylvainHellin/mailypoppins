@@ -2899,6 +2899,7 @@ mod wire {
             ],
             from: "alice@example.com".into(),
             draft_key: None,
+            draft_hash: None,
             server_copy: None,
         }
     }

@@ -139,6 +139,7 @@ Phase 6 (#0125) is the phase that makes the daemon something which can be left r
 
 **The undo-send hold is a scheduler** (`src/daemon/hold.rs`).
 A held send is an operation with a deadline: `send.draft` and `send.approved` answer `{operation_id, held: true}` at once, a task publishes one `send.hold_tick` a second, and at the deadline it awaits the very future the unheld path would have spawned, so there is one send path and not two.
+A draft edited during the countdown, or one that lost its approval, is not sent: the send compares it with the draft as it stood when the countdown began, takes the approval back and fails with that reason (`draft_change::Admitted`).
 The window is `email.send_hold_secs`, resolved by the daemon from the configuration it already owns, which is why `hold` is a boolean on the wire and why `mp draft send` bypasses the hold by passing nothing.
 One hold ends exactly once because the table is the authority: `fire` and `cancel` both remove the row under one mutex, so the timer task needs no cancellation token.
 The TUI only renders it; `U` is a round trip (`Action::CancelHeldSend`) and the countdown stays on screen until the daemon says it is cancelled.
@@ -409,7 +410,7 @@ A copy can be sent unedited from another client, so its body carries nothing pri
 The mark tells an unedited copy from one edited in Outlook, Apple Mail or the Proton app, which has lost it and is converted from its HTML with `htmd`; the headers let mp on another machine read the draft back whole, and a server that drops them (Proton Bridge) costs only that fidelity.
 The minted `Message-ID` names the draft's id (`<mp-draft.<hex>.<id>@<domain>>`, `draft_mirror::mint_server_message_id`), and Bridge keeps it, so the other machine imports such a copy through its HTML under the draft's own id rather than as a foreign draft under a fresh one (PERSO-183); a `Message-ID` an earlier build minted names no id, and its draft still arrives under a fresh one.
 After every sync body the runtime runs the reconcile (`draft_mirror::reconcile`) under its turn: it reads the Drafts folder directly, never ingesting it, and pulls a copy that changed, writes a conflict copy when both sides changed, retires a draft whose copy is gone, recovers a row a rebuilt store lost, deletes the copies of sent and discarded drafts, and imports a draft the other machine pushed or one started in Outlook, Apple Mail or the Proton app.
-A pull re-hashes the file just before its rename and skips a draft saved since it was read; a pull also waits for an open outbox row or an armed undo-send hold.
+A pull re-hashes the file just before its rename and skips a draft saved since it was read; a pull also waits for a submission in progress, for an outbox row someone may hold and for an armed undo-send hold, but not for a row that only waits for its next try, whose resume has to see an edit from another machine.
 An absence acts only when two reconciles in a row see it (`draft_absence`): a copy missing from the listing retires its draft into `drafts/.retired/` as `<name>.copy-gone.md`, which is no tombstone and comes back with its copy, and a row whose file is missing from `drafts/` (a line scan of every file's `id:` counts a draft whose YAML is half typed) keeps the copy in `.retired/` and deletes it.
 A conflict copy whose original is in `.retired/` and no longer in `drafts/` is promoted, by the reconcile and by `enqueue_owed` alike (`reconcile::promote_orphaned_copies`, PERSO-395): staged with its `conflict_of` cleared, placed at the original's name or the first free one beside it, skipping a name whose `.html` companion a draft removed by hand left behind, and the copy removed unless it was saved meanwhile.
 The copy is taken aside as `.<name>.mp-promoting` while it is checked; one a crash left there goes back to its name at the next reconcile's start (`reconcile::recover_promoting`), is dropped when the file at that name has the same bytes, or, when a save put a different draft there, becomes a conflict copy of it.
@@ -468,6 +469,15 @@ A row with a recipient that gave no verdict at all is parked in `failed` as befo
 
 One draft is one submission at a time.
 Every build mints a fresh `Message-ID`, so a second send of the same draft would look like an unrelated message to both the outbox and the Sent dedup search; the envelope therefore carries the draft key, `outbox::enqueue` refuses a draft that already has an open row, and `send_draft` holds a process-wide slot per draft so the TUI's cursor send and approved batch cannot both submit it.
+
+**A draft edited while its message waits is not sent** (`src/send/draft_change.rs`).
+The envelope records a hash of the draft as it was sent (`draft-hash:`): its addresses, subject, threading, event, body, HTML companion and attachments, and nothing mp writes for itself, such as `status:` or `server_message_id:`.
+Before a resume or `mp outbox retry` submits a row, it pulls the account's server drafts where they are mirrored, so an edit made on another machine counts, and compares the draft file with that hash.
+A draft that differs loses its approval and its row is withdrawn: `failed` with no submission marker and a `withdrawn:` envelope line, never sent, refused by a retry, and listed until the draft is sent again or the row is discarded.
+A draft that cannot be read, or a server that cannot say whether its copy changed, holds the row for a later drain.
+Only a row no recipient has or may have is withdrawn; a row with an unclear outcome, one the server took for some recipients, one written before the hash existed, and one whose draft file is gone keep the rules above.
+A draft edited while its message was on its way stays in Drafts unapproved under a new `id:` when the message is recorded as sent, with the sent version's tombstone in `.retired/`, and a row a resume finished lists it (`draft-kept:`).
+Clients read both cases from `OutboxRow::draft_note`, a sentence the daemon words.
 
 A Graph account submits through `send::graph_submit`, from the same RFC 822 bytes the outbox row holds.
 A message whose base64 MIME fits one request (3.5 MB) goes as one MIME `/me/sendMail`, which keeps our `Message-ID`, `In-Reply-To` and `References` (PERSO-144).

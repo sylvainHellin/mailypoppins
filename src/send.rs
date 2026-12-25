@@ -20,6 +20,7 @@ use crate::types::{EmailDraft, EmailStatus};
 
 #[cfg(test)]
 mod deadline_tests;
+pub mod draft_change;
 pub mod graph_submit;
 
 /// The SMTP server the daemon suites use too (PERSO-199, PERSO-210).
@@ -716,6 +717,7 @@ mod tests {
             ],
             from: "me@example.com".to_string(),
             draft_key: None,
+            draft_hash: None,
             server_copy: None,
         }
     }
@@ -2921,6 +2923,7 @@ pub fn build_reply_message(
         raw: raw_message,
         recipients: vec![(organizer.to_string(), RecipientRole::To)],
         from: normalized_from,
+        draft_hash: None,
         // An RSVP is built from an invitation, not from a draft file, and
         // there is no second copy of it to press send on.
         draft_key: None,
@@ -3208,6 +3211,7 @@ impl DurableSend {
                 from: built.from.clone(),
                 recipients: built.recipients.clone(),
                 draft_key: built.draft_key.clone(),
+                draft_hash: built.draft_hash.clone(),
                 // The draft's server copy, which the row's transition out of
                 // `pending_send` queues the delete of once every recipient
                 // has the message (#0143).
@@ -3718,8 +3722,16 @@ pub(crate) fn retire_draft_of_row(
         }
     };
     // As the live send does, before the file is marked or retired.
-    crate::voice_snapshot::record_sent(&row.account, &draft, &row.message_id);
     crate::daemon::notes::draft_sent(&row.account, &draft, &row.message_id);
+    // An edit that came while the message was on its way: the file is not the
+    // text that was sent, so it is neither retired nor recorded as it.
+    if draft_change::keep_edited(&draft.path, envelope.draft_hash.as_deref()) {
+        if let Err(e) = crate::outbox::note_draft_kept(store, row_id) {
+            warn!("[outbox] could not record that row {row_id} left its draft: {e:#}");
+        }
+        return;
+    }
+    crate::voice_snapshot::record_sent(&row.account, &draft, &row.message_id);
     if let Err(e) = crate::draft::mark_draft_sent(&draft, Some(&row.message_id)) {
         warn!(
             "[outbox] row {row_id} was sent but {} could not be marked sent: {e:#}",
@@ -4130,7 +4142,16 @@ pub async fn send_draft(draft: &EmailDraft, ctx: &SendContext) -> Result<SentDra
         crate::voice_snapshot::record_sent(&ctx.account.name, draft, &built.message_id);
         // The draft's note follows the message into Sent (PERSO-315).
         crate::daemon::notes::draft_sent(&ctx.account.name, draft, &built.message_id);
-        if let Err(e) = crate::draft::settle_sent_draft(draft, &report, Some(&built.message_id)) {
+        if draft_change::keep_edited(&draft.path, built.draft_hash.as_deref()) {
+            // Edited while its message was on its way: the file holds a text
+            // nobody was sent, so it stays, and the outcome and the row say so.
+            if let Err(e) = note_draft_kept(&ctx.account.name, &report) {
+                warn!("[outbox] could not record that the edited draft stayed: {e:#}");
+            }
+            settle_error = Some(anyhow!(crate::outbox::DRAFT_KEPT));
+        } else if let Err(e) =
+            crate::draft::settle_sent_draft(draft, &report, Some(&built.message_id))
+        {
             warn!("Sent but failed to retire {}: {e:#}", draft.path.display());
             settle_error = Some(e);
         }
@@ -4150,6 +4171,17 @@ pub async fn send_draft(draft: &EmailDraft, ctx: &SendContext) -> Result<SentDra
         settle_error,
         contacts,
     })
+}
+
+/// Record on the row of `report` that its draft was edited while it went out
+/// ([`crate::outbox::note_draft_kept`]); a send with no row has only its
+/// outcome to say so.
+fn note_draft_kept(account: &str, report: &SendReport) -> Result<()> {
+    let Some(row_id) = report.row_id else {
+        return Ok(());
+    };
+    let store = crate::store::Store::open_account(account)?;
+    crate::outbox::note_draft_kept(&store, row_id)
 }
 
 /// Refuse a draft whose last submission already went out (#0063 review).
@@ -4549,6 +4581,7 @@ async fn resubmit_pending(
         }
     };
 
+    let _held = pull_waiting_drafts(store, account, &sweep.resubmittable, now).await;
     let drafts = crate::config::drafts_dir(&account.name);
     resubmit_rows(
         store,
@@ -4561,6 +4594,56 @@ async fn resubmit_pending(
         &RealSmtp,
     )
     .await;
+}
+
+/// Pull the edits another machine made to the drafts of `rows` before their
+/// messages are submitted (#0143), so the comparison with the draft
+/// ([`draft_change::before_submission`]) sees them. When the Drafts folder
+/// cannot be read the queued mail waits, as a live send of a mirrored draft is
+/// refused ([`crate::draft_mirror::send_guard`]): the slots of its rows are
+/// returned, and the drain leaves them alone while the caller keeps them.
+///
+/// Costs nothing unless the account mirrors its drafts and a due row could
+/// still be withdrawn. Runs inside the account's turn, as its callers do.
+async fn pull_waiting_drafts(
+    store: &crate::store::Store,
+    account: &crate::config::AccountConfig,
+    rows: &[crate::outbox::OutboxRow],
+    now: i64,
+) -> Vec<crate::outbox::LiveSubmission> {
+    let due: Vec<i64> = rows
+        .iter()
+        .filter(|row| {
+            row.withdrawable_hash().is_some()
+                && row.updated + crate::outbox::backoff_secs(row.attempts) <= now
+                && !crate::outbox::LiveSubmission::is_held(store, row.id)
+        })
+        .map(|row| row.id)
+        .collect();
+    if due.is_empty() || !crate::draft_mirror::mirror_enabled(account) {
+        return Vec::new();
+    }
+    let Err(e) = crate::draft_mirror::reconcile_account(account).await else {
+        return Vec::new();
+    };
+    log::warn!(
+        "[outbox] {} queued message(s) of {} wait: their drafts could not be checked for edits \
+         made on another machine: {e:#}",
+        due.len(),
+        account.name
+    );
+    let reason = format!(
+        "not sent yet, the Drafts folder could not be checked for a newer text of its draft: {e:#}"
+    );
+    due.into_iter()
+        .filter_map(|id| {
+            let held = crate::outbox::LiveSubmission::claim(store, id)?;
+            if let Err(e) = crate::outbox::note_waiting(store, id, &reason) {
+                log::warn!("[outbox] could not record why row {id} waits: {e:#}");
+            }
+            Some(held)
+        })
+        .collect()
 }
 
 /// Submit the rows the sweep found never attempted, each under its send slot,
@@ -4632,6 +4715,9 @@ async fn resubmit_rows<S: SmtpSubmit>(
             // (PERSO-330).
             continue;
         }
+        if draft_change::before_submission(drafts, store, &row, now) != draft_change::Gate::Submit {
+            continue;
+        }
         let resubmitted = resubmit_row(store, blobs, &row, smtp_config, smtp).await;
         retire_draft_of_row(drafts, store, row.id);
         let e = match resubmitted {
@@ -4692,6 +4778,10 @@ async fn resubmit_pending_graph(
             return;
         }
     }
+    let _held = match crate::outbox::pending_send_rows(store, &account.name) {
+        Ok(rows) => pull_waiting_drafts(store, account, &rows, now).await,
+        Err(_) => Vec::new(),
+    };
     let client = match crate::config::GraphConfig::load(account) {
         Ok(config) => crate::graph::GraphClient::new_async(&config).await,
         Err(e) => Err(e),
@@ -4776,6 +4866,7 @@ async fn resubmit_row<S: SmtpSubmit>(
         recipients: outstanding,
         from: envelope.from,
         draft_key: envelope.draft_key,
+        draft_hash: envelope.draft_hash,
         server_copy: None,
     };
 
@@ -4829,6 +4920,9 @@ pub struct BuiltMessage {
     /// The draft these bytes were built from, when they were built from one.
     /// The outbox admits one submission per draft at a time (#0063).
     pub draft_key: Option<String>,
+    /// The hash of that draft as these bytes were built from it
+    /// ([`draft_change::draft_hash`]), which the outbox row records.
+    pub draft_hash: Option<String>,
     /// The `server_message_id` of the draft this was built from (#0143): the
     /// copies in the server's Drafts folder a send that reaches every
     /// recipient removes. `None` for a draft never mirrored and for a message
@@ -5124,6 +5218,9 @@ pub fn build_draft_message(
         ));
     }
 
+    // Before the companion and the attachments are read into the message: one
+    // changed in between then reads as an edit, never as the text sent.
+    let draft_hash = draft_change::draft_hash(draft);
     let from_address = draft.frontmatter.from.as_deref().unwrap_or(default_from);
 
     // Normalised once and carried on the built message: what is validated
@@ -5262,6 +5359,7 @@ pub fn build_draft_message(
         recipients,
         from: normalized_from,
         draft_key: Some(draft_key(draft)),
+        draft_hash: Some(draft_hash),
         server_copy: draft.frontmatter.server_message_id.clone(),
     })
 }
@@ -6157,6 +6255,7 @@ mod smtp_durability_tests {
                 recipients: vec![("bob@example.com".to_string(), RecipientRole::To)],
                 from: "me@example.com".to_string(),
                 draft_key: draft_key.map(str::to_string),
+                draft_hash: None,
                 server_copy: None,
             }
         }
@@ -6173,6 +6272,7 @@ mod smtp_durability_tests {
                     from: built.from.clone(),
                     recipients: built.recipients.clone(),
                     draft_key: built.draft_key.clone(),
+                    draft_hash: built.draft_hash.clone(),
                     ..Default::default()
                 },
             )
@@ -7570,6 +7670,7 @@ mod smtp_durability_tests {
             ],
             from: "me@example.com".to_string(),
             draft_key: None,
+            draft_hash: None,
             server_copy: None,
         };
         let smtp = CountingSmtp::default();
@@ -7593,65 +7694,331 @@ mod smtp_durability_tests {
         assert_eq!(cached.contacts["bea@example.com"].sent_cc, 1, "the Bcc");
     }
 
-    /// Repro (state-machine audit): a send that never reached the server
-    /// leaves its row queued with the bytes of that moment and the draft in
-    /// `drafts/`, where every client still edits it. The resume then sends
-    /// the old bytes and retires the file with the newer text in it.
-    #[tokio::test]
-    async fn a_draft_edited_while_its_first_text_waits_in_the_outbox_is_not_retired() {
-        let outbox = Outbox::new();
-        let drafts = outbox.dir.path().join("drafts");
-        std::fs::create_dir_all(&drafts).unwrap();
-        let path = drafts.join("offer.md");
-        let text = |price: &str| {
-            format!(
-                "---\nid: offer\nto: bob@example.com\nsubject: Offer\nstatus: approved\n---\n\n\
-                 The price is {price}.\n"
-            )
-        };
-        std::fs::write(&path, text("1000 EUR")).unwrap();
-        let draft = crate::draft::parse_email_draft(&path).unwrap();
-        let built = build_draft_message(
-            &draft,
+    /// A draft waiting in an [`Outbox`] after a first pass that did not reach
+    /// the server, with the message built from it.
+    struct Waiting {
+        outbox: Outbox,
+        path: PathBuf,
+        row_id: i64,
+        built: BuiltMessage,
+    }
+
+    /// Writes `edit` to the draft while the message is on its way.
+    struct EditingSmtp<'a>(&'a Path, String);
+
+    impl SmtpSubmit for EditingSmtp<'_> {
+        fn submit(
+            &self,
+            built: &BuiltMessage,
+            smtp_config: &SmtpConfig,
+        ) -> impl std::future::Future<Output = Result<SendResult>> {
+            std::fs::write(self.0, &self.1).unwrap();
+            async move {
+                ScriptedSmtp::new(&[RecipientVerdict::Delivered])
+                    .submit(built, smtp_config)
+                    .await
+            }
+        }
+    }
+
+    fn offer(price: &str) -> String {
+        format!(
+            "---\nid: offer\nto: bob@example.com\ncc: ann@example.com\nsubject: Offer\n\
+             status: approved\nattachments:\n  - plan.pdf\n---\n\nThe price is {price}.\n"
+        )
+    }
+
+    fn build_from(path: &Path) -> BuiltMessage {
+        build_draft_message(
+            &crate::draft::parse_email_draft(path).unwrap(),
             "me@example.com",
             &EmailSettings::default(),
             None,
             None,
             None,
         )
-        .unwrap();
-        let row_id = outbox.enqueue(&built);
-        let smtp = ScriptedSmtp::new(&[RecipientVerdict::Unreached, RecipientVerdict::Delivered]);
-        let config = smtp_config();
-        let resume = |now| {
-            resubmit_rows(
-                &outbox.store,
-                &outbox.blobs,
-                &outbox.account,
-                &drafts,
-                outbox::pending_send_rows(&outbox.store, &outbox.account).unwrap(),
-                now,
-                &config,
-                &smtp,
-            )
-        };
+        .unwrap()
+    }
 
-        // Offline: nothing went out, the row waits.
-        resume(outbox::unix_now()).await;
-        assert_eq!(outbox.row(row_id).state, OutboxState::PendingSend);
-        // The user corrects the price meanwhile.
-        std::fs::write(&path, text("2000 EUR")).unwrap();
-        // Back online: the drain sends the row.
-        resume(outbox.row(row_id).updated + outbox::backoff_secs(1)).await;
-        assert_eq!(outbox.row(row_id).state, OutboxState::Done);
-        assert!(String::from_utf8_lossy(&built.raw).contains("1000 EUR"));
+    impl Waiting {
+        async fn new() -> Self {
+            let outbox = Outbox::new();
+            let drafts = outbox.dir.path().join("drafts");
+            std::fs::create_dir_all(&drafts).unwrap();
+            let path = drafts.join("offer.md");
+            std::fs::write(&path, offer("1000 EUR")).unwrap();
+            std::fs::write(path.with_extension("html"), "<p>quote</p>").unwrap();
+            std::fs::write(drafts.join("plan.pdf"), "plan").unwrap();
+            let built = build_from(&path);
+            let row_id = outbox.enqueue(&built);
+            let waiting = Self {
+                outbox,
+                path,
+                row_id,
+                built,
+            };
+            waiting
+                .resume(&ScriptedSmtp::new(&[RecipientVerdict::Unreached]))
+                .await;
+            assert_eq!(waiting.row().state, OutboxState::PendingSend);
+            waiting
+        }
+
+        fn row(&self) -> outbox::OutboxRow {
+            self.outbox.row(self.row_id)
+        }
+
+        fn draft(&self) -> EmailDraft {
+            crate::draft::parse_email_draft(&self.path).unwrap()
+        }
+
+        /// One drain, once the backoff of every row is over.
+        async fn resume(&self, smtp: &impl SmtpSubmit) {
+            let Outbox {
+                store,
+                blobs,
+                account,
+                ..
+            } = &self.outbox;
+            resubmit_rows(
+                store,
+                blobs,
+                account,
+                self.path.parent().unwrap(),
+                outbox::pending_send_rows(store, account).unwrap(),
+                outbox::unix_now() + 3600,
+                &smtp_config(),
+                smtp,
+            )
+            .await;
+        }
+
+        /// A drain that reaches the server, and what it was handed.
+        async fn drain(&self) -> Vec<Vec<String>> {
+            let smtp = ScriptedSmtp::new(&[RecipientVerdict::Delivered]);
+            self.resume(&smtp).await;
+            smtp.submitted()
+        }
+
+        fn retired(&self) -> Vec<EmailDraft> {
+            std::fs::read_dir(self.path.parent().unwrap().join(".retired"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "md"))
+                .map(|entry| crate::draft::parse_email_draft(&entry.path()).unwrap())
+                .collect()
+        }
+    }
+
+    /// A send that never reached the server leaves its row queued with the
+    /// bytes of that moment and the draft in `drafts/`, where every client
+    /// still edits it. The old text never goes out: the row is withdrawn, and
+    /// the edited draft waits in Drafts for a new approval.
+    #[tokio::test]
+    async fn a_draft_edited_while_its_first_text_waits_in_the_outbox_is_not_retired() {
+        let waiting = Waiting::new().await;
+        std::fs::write(&waiting.path, offer("2000 EUR")).unwrap();
+
+        assert_eq!(waiting.drain().await, Vec::<Vec<String>>::new());
 
         assert!(
-            path.is_file(),
-            "the correction the user wrote left Drafts as sent, while the recipient was sent \
-             the text from before it; .retired holds {:?}",
-            std::fs::read_dir(drafts.join(".retired"))
-                .map(|dir| dir.flatten().map(|e| e.file_name()).collect::<Vec<_>>())
+            waiting.path.is_file(),
+            "the correction the user wrote left Drafts as sent; .retired holds {:?}",
+            waiting.retired()
         );
+        let draft = waiting.draft();
+        assert_eq!(draft.frontmatter.status, EmailStatus::Draft);
+        assert_eq!(draft.frontmatter.id.as_deref(), Some("offer"));
+        assert!(draft.body_markdown.contains("2000 EUR"));
+        let row = waiting.row();
+        assert_eq!(row.state, OutboxState::Failed);
+        assert!(row.is_withdrawn());
+        assert_eq!(row.last_error.as_deref(), Some(outbox::WITHDRAWN));
+        let refused = outbox::retry(&waiting.outbox.store, waiting.row_id).unwrap_err();
+        assert!(format!("{refused}").contains("before its draft was edited"));
+    }
+
+    /// Approved and sent again, the new text goes out, and the notice about
+    /// the old one goes with the row it was on.
+    #[tokio::test]
+    async fn an_edited_draft_sent_again_replaces_its_withdrawn_row() {
+        let waiting = Waiting::new().await;
+        std::fs::write(&waiting.path, offer("2000 EUR")).unwrap();
+        waiting.drain().await;
+
+        crate::draft::mark_as_approved(&waiting.path).unwrap();
+        let again = build_from(&waiting.path);
+        let store = &waiting.outbox.store;
+        outbox::refuse_a_finished_draft(store, &waiting.outbox.account, "id:offer", None).unwrap();
+        let new_row = waiting.outbox.enqueue(&again);
+
+        assert!(outbox::load(store, waiting.row_id).unwrap().is_none());
+        assert_eq!(waiting.drain().await.len(), 1);
+        assert_eq!(waiting.outbox.row(new_row).state, OutboxState::Done);
+        assert!(!waiting.path.exists());
+    }
+
+    /// Everything a recipient would notice counts as an edit, not the body
+    /// alone.
+    #[tokio::test]
+    async fn every_part_a_recipient_would_notice_withdraws_the_queued_mail() {
+        type Edit = Box<dyn Fn(&Path)>;
+        let replaced = |from: &str, to: &str| {
+            let text = offer("1000 EUR").replace(from, to);
+            Box::new(move |path: &Path| std::fs::write(path, &text).unwrap()) as Edit
+        };
+        let edits: [(&str, Edit); 7] = [
+            ("to", replaced("to: bob@", "to: rob@")),
+            (
+                "bcc",
+                replaced("subject:", "bcc: eve@example.com\nsubject:"),
+            ),
+            ("cc", replaced("cc: ann@example.com\n", "")),
+            ("subject", replaced("subject: Offer", "subject: New offer")),
+            ("attachments", replaced("attachments:\n  - plan.pdf\n", "")),
+            (
+                "companion",
+                Box::new(|path| std::fs::write(path.with_extension("html"), "<p>x</p>").unwrap()),
+            ),
+            (
+                "attachment bytes",
+                Box::new(|path| std::fs::write(path.with_file_name("plan.pdf"), "new").unwrap()),
+            ),
+        ];
+        for (what, edit) in edits {
+            let waiting = Waiting::new().await;
+            edit(&waiting.path);
+            assert!(
+                waiting.drain().await.is_empty(),
+                "{what}: the old mail left"
+            );
+            assert!(waiting.row().is_withdrawn(), "{what}");
+            assert_eq!(waiting.draft().frontmatter.status, EmailStatus::Draft);
+        }
+    }
+
+    /// What mp writes into a draft for itself is no edit, and neither is the
+    /// drafts mirror writing the same draft with other line ends and spacing.
+    #[tokio::test]
+    async fn a_draft_mp_rewrote_itself_is_sent_and_retired() {
+        let waiting = Waiting::new().await;
+        crate::draft::mark_as_draft(&waiting.path).unwrap();
+        crate::draft::mark_as_approved(&waiting.path).unwrap();
+        crate::draft::set_draft_server_message_id(&waiting.path, "<copy@example.com>").unwrap();
+        let text = std::fs::read_to_string(&waiting.path).unwrap();
+        let (front, body) = text.split_at(text.rfind("---\n").unwrap() + 4);
+        let front = front.replace("to: bob@example.com", "to: 'bob@example.com'");
+        std::fs::write(
+            &waiting.path,
+            format!("{front}{}", body.replace('\n', "\r\n")),
+        )
+        .unwrap();
+
+        assert_eq!(waiting.drain().await.len(), 1);
+        assert_eq!(waiting.row().state, OutboxState::Done);
+        assert!(!waiting.path.exists());
+    }
+
+    /// The edit came too late to stop the old text, so the file is not that
+    /// message: it stays as an unapproved draft of its own, the row tells the
+    /// user, and the draft that was sent leaves a tombstone for the mirror.
+    #[tokio::test]
+    async fn a_draft_edited_during_its_submission_stays_in_drafts_unapproved() {
+        let waiting = Waiting::new().await;
+        crate::draft::set_draft_server_message_id(&waiting.path, "<copy@example.com>").unwrap();
+        let edit = std::fs::read_to_string(&waiting.path)
+            .unwrap()
+            .replace("1000", "2000");
+        waiting.resume(&EditingSmtp(&waiting.path, edit)).await;
+
+        let row = waiting.row();
+        assert_eq!(row.state, OutboxState::Done);
+        assert_eq!(row.last_error.as_deref(), Some(outbox::DRAFT_KEPT));
+        let listed = outbox::unfinished_rows(&waiting.outbox.store, &waiting.outbox.account);
+        assert_eq!(listed.unwrap().len(), 1, "every client lists the notice");
+        let counts = outbox::counts(&waiting.outbox.store, &waiting.outbox.account).unwrap();
+        assert_eq!(
+            (counts.failed, counts.partial),
+            (1, 0),
+            "a client that starts reads the outbox for a failed row, and nobody missed this mail"
+        );
+        let draft = waiting.draft();
+        assert!(draft.body_markdown.contains("2000 EUR"));
+        assert_eq!(draft.frontmatter.status, EmailStatus::Draft);
+        assert_eq!(draft.frontmatter.server_message_id, None);
+        let id = draft.frontmatter.id.unwrap();
+        assert_ne!(
+            id, "offer",
+            "the sent draft's id is refused as sent already"
+        );
+        assert!(waiting.path.with_extension("html").is_file());
+        let retired = waiting.retired();
+        assert_eq!(retired.len(), 1);
+        assert_eq!(retired[0].frontmatter.id.as_deref(), Some("offer"));
+    }
+
+    /// Withdrawing a mail one recipient has, or may have, would make the next
+    /// send of its draft reach them twice, so such a row is sent as before.
+    #[tokio::test]
+    async fn an_edit_never_withdraws_a_mail_somebody_may_have() {
+        let waiting = Waiting::new().await;
+        let store = &waiting.outbox.store;
+        outbox::mark_submission_started(store, waiting.row_id).unwrap();
+        // The backoff puts the next pass later than the one that recorded
+        // itself as unreached.
+        store
+            .conn()
+            .execute(
+                "UPDATE outbox SET submission_started_at = submission_started_at + 60 WHERE id = ?1",
+                [waiting.row_id],
+            )
+            .unwrap();
+        outbox::sweep_pending_sends(store, &waiting.outbox.account).unwrap();
+        assert!(waiting.row().may_be_delivered());
+        outbox::retry(store, waiting.row_id).unwrap();
+        std::fs::write(&waiting.path, offer("2000 EUR")).unwrap();
+
+        assert_eq!(waiting.drain().await.len(), 1);
+        assert_eq!(waiting.row().state, OutboxState::Done);
+        assert_eq!(waiting.draft().frontmatter.status, EmailStatus::Draft);
+        assert!(waiting.draft().body_markdown.contains("2000 EUR"));
+    }
+
+    /// A row an older mp queued carries no hash, and a draft whose file is
+    /// gone says nothing: both go out as they always did.
+    #[tokio::test]
+    async fn a_row_without_a_hash_or_without_its_draft_is_sent() {
+        let waiting = Waiting::new().await;
+        std::fs::remove_file(&waiting.path).unwrap();
+        assert_eq!(waiting.drain().await.len(), 1);
+        assert_eq!(waiting.row().state, OutboxState::Done);
+
+        let waiting = Waiting::new().await;
+        outbox::discard(&waiting.outbox.store, &waiting.outbox.blobs, waiting.row_id).unwrap();
+        let old = waiting.outbox.enqueue(&BuiltMessage {
+            draft_hash: None,
+            ..waiting.built.clone()
+        });
+        std::fs::write(&waiting.path, offer("2000 EUR")).unwrap();
+        assert_eq!(waiting.drain().await.len(), 1);
+        assert_eq!(waiting.outbox.row(old).state, OutboxState::Done);
+        assert!(!waiting.path.exists());
+    }
+
+    /// A draft that does not parse, half typed or half saved, neither lets the
+    /// old text out nor gives the row up.
+    #[tokio::test]
+    async fn a_queued_mail_waits_while_its_draft_does_not_parse() {
+        let waiting = Waiting::new().await;
+        let broken = offer("1000 EUR").replace("subject: Offer", "subject: [Offer");
+        std::fs::write(&waiting.path, broken).unwrap();
+        assert!(waiting.drain().await.is_empty());
+        assert_eq!(waiting.row().state, OutboxState::PendingSend);
+        assert!(waiting.row().last_error.unwrap().contains("cannot be read"));
+
+        std::fs::write(&waiting.path, offer("1000 EUR")).unwrap();
+        assert_eq!(waiting.drain().await.len(), 1);
+        assert_eq!(waiting.row().state, OutboxState::Done);
     }
 }
