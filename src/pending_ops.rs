@@ -5508,4 +5508,67 @@ mod tests {
         .is_none());
         assert!(queued_ops(&fx.store, "alice").unwrap().is_empty());
     }
+
+    /// Repro (state-machine audit): an unreachable server spends the retry
+    /// budget like a refusal, so an archive made offline is undone locally
+    /// and parked `failed` before the connection is back. Drained through the
+    /// live IMAP backend against a port nobody listens on, at the 15-minute
+    /// default sync interval.
+    #[tokio::test]
+    async fn an_archive_made_offline_is_still_owed_after_an_hour_without_a_server() {
+        let fx = fixture();
+        let id = fx.ingest_plain("inbox", 1, "Receipt");
+        apply_move(
+            &fx.store,
+            "alice",
+            id,
+            "archive",
+            move_op("<inbox-1@example.com>"),
+            Runner::Drain,
+        )
+        .unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut offline = Backend::Imap(Box::new(crate::config::ImapConfig {
+            account: "offline-audit".into(),
+            host: "127.0.0.1".into(),
+            port,
+            username: "offline-audit@example.com".into(),
+            password: "unused".into(),
+            accept_invalid_certs: false,
+            fetch_concurrency: 4,
+            body_fetch_deadline_secs: 30,
+        }));
+
+        let start = unix_now();
+        for tick in 0..5 {
+            drain(
+                &fx.store,
+                &fx.blobs,
+                "alice",
+                &mut offline,
+                start + tick * 900,
+            )
+            .await
+            .unwrap();
+        }
+
+        let failed = failed_ops(&fx.store, "alice").unwrap();
+        assert_eq!(
+            (
+                read::find_by_id(&fx.store, id)
+                    .unwrap()
+                    .unwrap()
+                    .mailbox
+                    .as_str(),
+                queued_ops(&fx.store, "alice").unwrap().len(),
+            ),
+            ("archive", 1),
+            "the server was never asked, yet the archive was undone and given up: {:?}",
+            failed.first().and_then(|op| op.last_error.clone())
+        );
+    }
 }
