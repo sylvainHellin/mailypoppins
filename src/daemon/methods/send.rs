@@ -343,6 +343,8 @@ enum Work {
     Invite {
         account: AccountConfig,
         plan: crate::invite::InvitePlan,
+        /// The client's id for it, when it sent one.
+        request: Option<InviteId>,
         signature: Option<String>,
         email: EmailSettings,
         secrets: crate::secrets::SecretsBackendKind,
@@ -385,6 +387,7 @@ fn allowed(method: &str) -> &'static [&'static str] {
             "end",
             "location",
             "no_signature",
+            "request_id",
             "sequence",
             "signature",
             "start",
@@ -493,11 +496,20 @@ fn plan(
             })?;
             sequence?;
             all_day?;
+            let request = InviteId::read(params)?;
+            if let Some(id) = &request {
+                id.first_try(&account.name).map_err(|changed| RpcError {
+                    code: super::INVALID_PARAMS,
+                    message: changed.to_string(),
+                    data: Some(json!({"account": account.name})),
+                })?;
+            }
             let signature = super::draft::signature_of(&account, params, &email);
             Ok(Request::Operation {
                 work: Box::new(Work::Invite {
                     account,
                     plan,
+                    request,
                     signature,
                     email,
                     secrets,
@@ -1049,6 +1061,7 @@ async fn perform(
         Work::Invite {
             account,
             plan,
+            request,
             signature,
             email,
             secrets,
@@ -1059,7 +1072,8 @@ async fn perform(
             let token = handle.token.clone();
             let name = account.name.clone();
             let sent = off_thread("the invitation", move || async move {
-                send_invite(&account, &plan, signature.as_deref(), &email, &token).await
+                let id = request.as_ref();
+                send_invite(&account, &plan, id, signature.as_deref(), &email, &token).await
             })
             .await
             .and_then(|inner| inner);
@@ -1324,15 +1338,125 @@ async fn send_approved(
     outcome
 }
 
+/// The client's id for one invitation (`request_id`), and what the request
+/// under it says.
+///
+/// The outbox row keeps both, the id as its draft key and the content as its
+/// draft hash, so a second request with the id finds the first one's row, after
+/// a restart too.
+struct InviteId {
+    key: String,
+    content: String,
+}
+
+impl InviteId {
+    /// `None` for a client that sends no id, whose every request is an
+    /// invitation of its own.
+    fn read(params: &Value) -> Result<Option<InviteId>, RpcError> {
+        let id = match params.get("request_id") {
+            None | Some(Value::Null) => return Ok(None),
+            Some(value) => value
+                .as_str()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    invalid_params(format!("`request_id` is a text of its own, not {value}"))
+                })?,
+        };
+        Ok(Some(InviteId {
+            key: format!("invite:{id}"),
+            content: Self::content_of(params),
+        }))
+    }
+
+    /// The hash of what the invitation says: every parameter but the ids and
+    /// the account, blanks around a value and fields left empty aside.
+    fn content_of(params: &Value) -> String {
+        use sha2::{Digest, Sha256};
+        let said: std::collections::BTreeMap<&str, Value> = params
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(name, _)| !matches!(name.as_str(), "account" | "request_id" | "uid"))
+            .filter_map(|(name, value)| {
+                let value = match value {
+                    Value::Null | Value::Bool(false) => return None,
+                    Value::String(text) if text.trim().is_empty() => return None,
+                    Value::String(text) => text.trim().into(),
+                    other => other.clone(),
+                };
+                Some((name.as_str(), value))
+            })
+            .collect();
+        format!("{:x}", Sha256::digest(json!(said).to_string()))
+    }
+
+    /// The outbox row the first request with this id left; an error when that
+    /// request said something else.
+    ///
+    /// A row that ended with proof that nobody has the message is no first try:
+    /// the invitation is sent now, with whatever the user corrected. So is one
+    /// whose outbox cannot be read, as every send is.
+    fn first_try(&self, account: &str) -> anyhow::Result<Option<outbox::OutboxRow>> {
+        let row = crate::store::Store::open(crate::config::store_path(account))
+            .and_then(|store| outbox::newest_for_draft(&store, account, &self.key));
+        let row = match row {
+            Ok(Some(row)) => row,
+            Ok(None) => return Ok(None),
+            Err(e) => {
+                log::warn!("[outbox] {account}: looking for {}: {e:#}", self.key);
+                return Ok(None);
+            }
+        };
+        let envelope = row.envelope.as_ref();
+        let reached_nobody = row.state == OutboxState::Failed
+            && !row.may_be_delivered()
+            && envelope.is_some_and(|envelope| envelope.delivered.is_empty());
+        if reached_nobody {
+            return Ok(None);
+        }
+        if envelope.and_then(|envelope| envelope.draft_hash.as_deref()) == Some(&self.content) {
+            return Ok(Some(row));
+        }
+        let first = match row.state {
+            OutboxState::PendingSend => "waits in the outbox to be sent",
+            OutboxState::Failed => "may already have been sent (see `mp outbox list`)",
+            OutboxState::Done | OutboxState::SentPendingAppend => "was already sent",
+        };
+        anyhow::bail!(
+            "this invitation {first} as it was before you changed it, and the change is not \
+             sent; to send the changed one as well, open a new invitation"
+        )
+    }
+}
+
 /// `send.invite`: the `VEVENT`, the iMIP MIME tree and the durable submission,
 /// or `None` when the token was shut before the submission.
+///
+/// A repeat of `request` sends nothing and answers what the first one did, once
+/// that one has settled.
 async fn send_invite(
     account: &AccountConfig,
     plan: &crate::invite::InvitePlan,
+    request: Option<&InviteId>,
     signature: Option<&str>,
     email: &EmailSettings,
     token: &CancelToken,
 ) -> anyhow::Result<Option<(SendOutcome, Option<usize>)>> {
+    let sending = request.map(|id| super::request_lock(&id.key));
+    let _turn = match &sending {
+        Some(lock) => Some(lock.lock().await),
+        None => None,
+    };
+    if let Some(row) = request
+        .map(|id| id.first_try(&account.name))
+        .transpose()?
+        .flatten()
+    {
+        let mut outcome = outcome_of(account, None, &crate::send::SendReport::of_row(&row), None);
+        outcome.message_id = row.message_id.clone();
+        return Ok(Some((outcome, None)));
+    }
     let message = crate::invite::ItipMessage {
         subject: plan.subject.clone(),
         to: plan.to_field.clone(),
@@ -1341,7 +1465,12 @@ async fn send_invite(
         ics: crate::invite::build_invite_ics(&plan.spec)?,
     };
     let smtp = SmtpConfig::load(account)?;
-    let built = crate::invite::itip_built(account, &smtp.default_from, email, signature, &message)?;
+    let mut built =
+        crate::invite::itip_built(account, &smtp.default_from, email, signature, &message)?;
+    if let Some(id) = request {
+        built.draft_key = Some(id.key.clone());
+        built.draft_hash = Some(id.content.clone());
+    }
     if !commit_point("send.invite", token).await {
         return Ok(None);
     }

@@ -764,8 +764,8 @@ export type RsvpDialog = { account: string; event: string; summary: string; serv
  */
 export type RsvpRun = { token: number; account: string; event: string; response: RsvpResponse; summary: string; operation_id: string | null };
 
-/** The New invitation form: the account it sends from. */
-export type InviteDialog = { account: string };
+/** The New invitation form: the account it sends from, and the id every try of it is sent under, so it is mailed once. */
+export type InviteDialog = { account: string; requestId: string };
 
 /** A new invitation this window sent, until it settles or is dropped; `operation_id` is null until `send_invite` answers. */
 export type InviteSendRun = { token: number; account: string; subject: string; operation_id: string | null };

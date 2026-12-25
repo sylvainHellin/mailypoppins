@@ -6,6 +6,7 @@
 import type { Dispatch } from "react";
 import type { SendOutcome } from "@/protocol/types";
 import { asGuiError } from "@/lib/gui-types";
+import { mintRequestId } from "@/lib/request-id";
 import * as cmd from "@/lib/commands";
 import type { Action } from "@/app/reducer";
 import { pushNotice } from "@/app/pending";
@@ -35,7 +36,7 @@ export function inviteAccount(s: AppState): string | null {
 }
 
 export function openInviteDialog(s: AppState, account: string): AppState {
-  return { ...s, overlay: "invite", inviteDialog: { account }, dialog: null, composeDialog: null, attachDialog: null, rsvpDialog: null, signaturesDialog: null };
+  return { ...s, overlay: "invite", inviteDialog: { account, requestId: mintRequestId() }, dialog: null, composeDialog: null, attachDialog: null, rsvpDialog: null, signaturesDialog: null };
 }
 
 export function inviteSendRequested(s: AppState, run: Omit<InviteSendRun, "operation_id">): AppState {

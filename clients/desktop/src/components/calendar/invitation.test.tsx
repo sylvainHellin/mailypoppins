@@ -45,6 +45,7 @@ describe("the New invitation form", () => {
         duration: "1h",
         location: "Room 4.12",
         description: "",
+        request_id: expect.stringMatching(/^mp-[0-9a-f]{32}$/),
       },
     ]);
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New invitation" })).toBeNull());
@@ -99,6 +100,26 @@ describe("the New invitation form", () => {
     await user.click(within(dialog).getByRole("button", { name: /Send invitation/ }));
     expect(alertOf(dialog)).toHaveTextContent(/^Start is incomplete: enter the day, the month, the year, the hour, the minutes/);
     expect(callsOf("send_invite")).toEqual([]);
+  });
+
+  it("sends every try of one form under one request id, and another form under its own", async () => {
+    const { user, dialog } = await openForm();
+    await fill(user, dialog, { to: "robin@example.com", subject: "Kick-off", start: "2099-12-01T10:00" });
+    const send = within(dialog).getByRole("button", { name: /Send invitation/ });
+    await user.click(send);
+    await within(dialog).findByText("An invite needs --end or --duration");
+    await user.type(within(dialog).getByLabelText("Duration"), "1h");
+    await user.click(send);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New invitation" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "New invitation" }));
+    await fill(user, await form(), { to: "robin@example.com", subject: "Kick-off", start: "2099-12-01T10:00", duration: "1h" });
+    await user.click(within(await form()).getByRole("button", { name: /Send invitation/ }));
+    await waitFor(() => expect(callsOf("send_invite")).toHaveLength(3));
+    const [first, second, other] = (callsOf("send_invite") as { request_id?: string }[]).map((c) => c.request_id);
+    expect(first).toBeTruthy();
+    expect(second).toBe(first);
+    expect(other).toBeTruthy();
+    expect(other).not.toBe(first);
   });
 
   it("shows any other refusal verbatim and stays open", async () => {

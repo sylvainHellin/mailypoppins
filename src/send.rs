@@ -3071,6 +3071,42 @@ pub struct SendReport {
 }
 
 impl SendReport {
+    /// The report of the send that left `row`, as the row records it.
+    pub(crate) fn of_row(row: &crate::outbox::OutboxRow) -> SendReport {
+        let envelope = row.envelope.clone().unwrap_or_default();
+        let result = |(address, role): &(String, RecipientRole)| {
+            let refusal = envelope
+                .rejected
+                .iter()
+                .find(|(refused, _)| refused.trim().eq_ignore_ascii_case(address.trim()));
+            let (verdict, error) = if envelope.is_delivered(address) {
+                (RecipientVerdict::Delivered, None)
+            } else if let Some((_, reason)) = refusal {
+                (RecipientVerdict::Rejected, Some(reason.clone()))
+            } else if envelope.is_unsent(address) {
+                (RecipientVerdict::Unreached, row.last_error.clone())
+            } else if row.submission_started_at.is_none() {
+                (RecipientVerdict::Retryable, row.last_error.clone())
+            } else {
+                (RecipientVerdict::Unknown, row.last_error.clone())
+            };
+            RecipientResult {
+                address: address.clone(),
+                role: *role,
+                success: verdict == RecipientVerdict::Delivered,
+                error,
+                verdict,
+            }
+        };
+        SendReport {
+            send_result: SendResult {
+                results: envelope.recipients.iter().map(result).collect(),
+            },
+            state: Some(row.state),
+            row_id: Some(row.id),
+        }
+    }
+
     /// One honest line about where the message actually is, for `mp draft send` and
     /// the TUI status bar.
     pub fn status_line(&self) -> String {

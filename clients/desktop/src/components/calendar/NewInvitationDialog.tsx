@@ -57,7 +57,7 @@ export function NewInvitationDialog({ dialog, onOpenChange }: NewInvitationDialo
   }, [dialog]);
 
   const submit = async () => {
-    if (!account || busy || refusal) return;
+    if (!dialog || !account || busy || refusal) return;
     const incomplete = incompleteDateTime(formRef.current);
     if (incomplete) {
       setError(incomplete);
@@ -73,6 +73,7 @@ export function NewInvitationDialog({ dialog, onOpenChange }: NewInvitationDialo
       duration: length === "duration" ? fields.duration : null,
       location: fields.location,
       description: fields.description,
+      request_id: dialog.requestId,
     });
     setBusy(false);
     setError(refused);

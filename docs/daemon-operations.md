@@ -141,7 +141,7 @@ The table is what routes and through what:
 | `mp event show <event> [--account] [--json]` | `event.get`, then `calendar.list` for the calendar name | PERSO-200 |
 | `mp event respond <event> <accept\|tentative\|decline> [--comment] [--no-send-response] [--json]` | `event.respond` | PERSO-200 |
 | `mp event create [--account] --summary --start [--end\|--duration] [--calendar] [--all-day] [--zone] [--location] [--body\|--body-file] [--to]... [--optional]... [--room]... [--teams] [--reminder\|--no-reminder] [--transaction-id] [--json]` | `event.create` | PERSO-255 |
-| `mp event create` on an account without a server calendar, `[--cc]... [--uid [--sequence]] [-s\|--no-signature] [-y]` | `send.invite`, with the preview, the `UID` and the prompt in the client | P4-U12, PERSO-437 |
+| `mp event create` on an account without a server calendar, `[--cc]... [--uid [--sequence]] [--transaction-id] [-s\|--no-signature] [-y]` | `send.invite`, with the preview, the `UID` and the prompt in the client | P4-U12, PERSO-437 |
 | `mp event update <event> [--account] [--summary] [--start] [--end\|--duration] [--all-day] [--zone] [--location\|--clear-location] [--body\|--body-file\|--clear-body] [--to]... [--optional]... [--room]... [--clear-attendees] [--teams] [--reminder\|--no-reminder] [--show-as] [--json]` | `event.update` | PERSO-255 |
 | `mp event cancel <event> [--account] [--comment] [--json]` | `event.cancel` | PERSO-255 |
 | `mp event delete <event> [--account] [--json]` | `event.delete` | PERSO-255 |

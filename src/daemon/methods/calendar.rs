@@ -158,8 +158,7 @@
 //! server path, a sign-in without the calendar scope is refused before an
 //! operation starts, with the re-login prompt and `-32603`.
 
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures::future::BoxFuture;
@@ -2321,21 +2320,6 @@ async fn respond(work: RespondWork, handle: OperationHandle) {
     }
 }
 
-/// The creates running now, one lock per transaction id: a second try that
-/// comes while the first still waits for its server looks for the event only
-/// once the first has settled.
-static CREATING: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
-    LazyLock::new(Mutex::default);
-
-/// The lock of `transaction_id`'s create, dropping those nobody holds.
-fn create_lock(transaction_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-    let mut locks = CREATING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
-    Arc::clone(locks.entry(transaction_id.to_string()).or_default())
-}
-
 /// The event a create with `transaction_id` made in `account`, and whether
 /// it already carries `input`: a single event, or a series by its master.
 fn made_by(
@@ -2391,7 +2375,7 @@ async fn create(work: CreateWork, handle: OperationHandle) {
     let token = handle.token.clone();
     let tx = transaction_id.clone();
     let created = off_thread("the new event", move || async move {
-        let creating = create_lock(&tx);
+        let creating = super::request_lock(&tx);
         let _alone = creating.lock().await;
         let store = Store::open(crate::config::store_path(&account.name))?;
         for other in &others {

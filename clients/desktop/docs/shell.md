@@ -865,6 +865,7 @@ Before those, a Start or End typed only in part (the WebView leaves its value em
 Every other refusal shows verbatim in the form's alert, which keeps it open: the daemon's words, such as "An invite needs --end or --duration".
 On a Graph account the form takes no input, its Send is disabled, and it shows the daemon's sentence from `invite_refusal`, read once per account while the form is open.
 
+The form makes a request id when it opens and sends it with every try, so a second Send after a late answer mails nothing twice.
 A send is `send_invite`, awaited as `send_invite`: `state.inviteSends` keeps each one (`{token, account, subject, operation_id}`) and `inviteSendEarly` an end that overtook the answer.
 The form closes once the send started, and the activity area's running card then shows the send, with Cancel.
 The settle says "Sent the invitation <subject>"; one some recipients refused says "The invitation <subject> reached N of M recipients; the outbox names who never got it", one no recipient took that the outbox says why, a failure "The invitation <subject> failed: <why>", and a drop that it was interrupted.

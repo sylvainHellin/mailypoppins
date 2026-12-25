@@ -5973,6 +5973,7 @@ impl Fixture {
                         "end",
                         "location",
                         "no_signature",
+                        "request_id",
                         "signature",
                         "start",
                         "subject",

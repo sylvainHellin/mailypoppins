@@ -1009,3 +1009,11 @@ How: the outbox row records a hash of what a recipient would notice of the draft
 Rejected: sending the stored version and keeping the edited draft beside it (the wrong text still goes out); sending the edited text in place of the stored one (a text nobody approved).
 Source: Sylvain's answer on the findings page, 2026-12-25.
 Status: accepted
+
+## 2026-12-25 - An invitation is mailed once per request id, and the outbox row carries the id
+
+Why: an answer that came late made the user send the invitation twice (state machine audit, 2026-12-25); the outbox row already survives a restart, so the id needs no store of its own.
+How: `send.invite` takes an optional `request_id`, which the desktop form makes when it opens and `mp event create` takes as `--transaction-id` or makes itself; the row keeps it as its draft key, with a hash of what the invitation says. A repeat with the same content answers the first one's outcome, one with other content is refused, and one whose first try provably reached nobody is sent anew.
+Rejected: a table of request ids (a second record of what the outbox holds); answering the first outcome for changed content (it would claim the change was sent); mailing the changed content as an update with a higher `SEQUENCE` (an update is an act of its own).
+Source: the agent's choice within the brief for the audit's fault 5, 2026-12-25.
+Status: accepted

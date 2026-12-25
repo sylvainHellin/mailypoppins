@@ -599,6 +599,8 @@ export type InviteFields = {
   duration?: string | null;
   location?: string | null;
   description?: string | null;
+  /** The form's id, under which the daemon mails the invitation once. */
+  request_id?: string;
 };
 
 /** Send a new invitation; the end arrives as `send_invite`, its result a `SendOutcome`. A refusal's message is the daemon's sentence. */

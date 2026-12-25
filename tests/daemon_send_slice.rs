@@ -1280,6 +1280,188 @@ async fn an_invitation_cancelled_before_its_submission_sends_nothing() {
     );
 }
 
+/// The invitation the request id tests send, under `request_id`.
+fn requested_invitation(request_id: &str) -> Value {
+    json!({
+        "account": fixture::ACCOUNT,
+        "to": fixture::TO,
+        "subject": "Planning",
+        "start": "2026-07-20T14:00",
+        "duration": "1h",
+        "request_id": request_id,
+    })
+}
+
+/// How many invitations the fake server took.
+fn invitations(slice: &Slice) -> usize {
+    slice
+        .wire()
+        .smtp
+        .deliveries()
+        .iter()
+        .filter(|delivery| String::from_utf8_lossy(&delivery.data).contains("METHOD:REQUEST"))
+        .count()
+}
+
+/// A form whose answer came late sends the same request again: the second one
+/// mails nothing and settles with the first one's result, after a restart of
+/// the daemon too, and another id is another invitation.
+#[tokio::test]
+async fn an_invitation_requested_twice_under_one_id_is_sent_once() {
+    let mut slice = Slice::wired(|_| {});
+    let mut conn = slice.connect().await;
+    let first = run_operation(&mut conn, "send.invite", requested_invitation("mp-1")).await;
+    assert_eq!(first["state"], "succeeded", "{first}");
+    assert_eq!(
+        first["result"]["recipients"][0]["delivered"], true,
+        "{first}"
+    );
+    assert_eq!(invitations(&slice), 1);
+
+    let again = run_operation(&mut conn, "send.invite", requested_invitation("mp-1")).await;
+    assert_eq!(again["result"], first["result"], "{again}");
+    assert_eq!(invitations(&slice), 1, "the repeated request mailed again");
+
+    drop(conn);
+    slice.stop_daemon();
+    slice.start_daemon();
+    let mut conn = slice.connect().await;
+    let restarted = run_operation(&mut conn, "send.invite", requested_invitation("mp-1")).await;
+    assert_eq!(restarted["result"], first["result"], "{restarted}");
+    assert_eq!(invitations(&slice), 1, "a restart forgot the request");
+
+    let other = run_operation(&mut conn, "send.invite", requested_invitation("mp-2")).await;
+    assert_eq!(other["state"], "succeeded", "{other}");
+    assert_eq!(invitations(&slice), 2, "another id is another invitation");
+}
+
+/// A repeat that comes while the first is still on its way waits for it and
+/// settles with its result.
+#[tokio::test]
+async fn an_invitation_repeated_while_the_first_is_running_is_sent_once() {
+    let slice = Slice::with_commit_hold();
+    let mut conn = slice.connect().await;
+    let hold = fixture::commit_hold_dir(slice.root());
+
+    let first = call(&mut conn, "send.invite", requested_invitation("mp-1")).await;
+    fixture::await_commit_marker(&hold, "send.invite", "held", SETTLE_DEADLINE).await;
+    let second = call(&mut conn, "send.invite", requested_invitation("mp-1")).await;
+    // Long enough for a second worker that does not wait to reach its own
+    // commit point, where the release lets it send too.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    fixture::release_commit_hold(&hold, "send.invite");
+
+    let first = settle(&mut conn, &operation_id(&first)).await;
+    let second = settle(&mut conn, &operation_id(&second)).await;
+    assert_eq!(first["state"], "succeeded", "{first}");
+    assert_eq!(second["result"], first["result"], "{second}");
+    assert_eq!(invitations(&slice), 1);
+}
+
+/// A repeat of an invitation one recipient was refused reports the refusal and
+/// tries the address no second time.
+#[tokio::test]
+async fn a_repeated_invitation_reports_the_recipient_the_first_was_refused_for() {
+    let slice = Slice::wired(refusing_the_rejected_recipient);
+    let mut conn = slice.connect().await;
+    let mut request = requested_invitation("mp-1");
+    request["cc"] = json!(fixture::REJECTED);
+    let first = run_operation(&mut conn, "send.invite", request.clone()).await;
+    let tried = slice.wire().smtp.rcpts().len();
+    let again = run_operation(&mut conn, "send.invite", request).await;
+    assert_eq!(
+        first["result"]["recipients"][1]["delivered"], false,
+        "{first}"
+    );
+    assert_eq!(again["result"], first["result"], "{again}");
+    assert_eq!(slice.wire().smtp.rcpts().len(), tried);
+}
+
+/// The form was changed before it was sent again: the invitation is already
+/// out, so the change is refused by name instead of being reported as sent.
+#[tokio::test]
+async fn a_changed_invitation_under_a_used_id_is_refused_and_not_reported_as_sent() {
+    let slice = Slice::wired(|_| {});
+    let mut conn = slice.connect().await;
+    let first = run_operation(&mut conn, "send.invite", requested_invitation("mp-1")).await;
+    assert_eq!(first["state"], "succeeded", "{first}");
+
+    for (field, value) in [
+        ("start", json!("2026-07-21T14:00")),
+        ("to", json!("dora@example.com")),
+        ("description", json!("Agenda")),
+    ] {
+        let mut changed = requested_invitation("mp-1");
+        changed[field] = value;
+        let refused = call_err(&mut conn, "send.invite", changed).await;
+        assert_eq!(refused.code, INVALID_PARAMS, "{field}");
+        assert!(
+            refused.message.contains("the change is not sent"),
+            "{field}: {}",
+            refused.message
+        );
+    }
+    // Blanks around a value and a field left empty are no change.
+    let mut same = requested_invitation("mp-1");
+    same["subject"] = json!(" Planning ");
+    same["location"] = json!("");
+    let again = run_operation(&mut conn, "send.invite", same).await;
+    assert_eq!(again["result"], first["result"], "{again}");
+    assert_eq!(invitations(&slice), 1);
+
+    for bad in [json!(7), json!(" ")] {
+        let mut request = requested_invitation("mp-1");
+        request["request_id"] = bad;
+        let refused = call_err(&mut conn, "send.invite", request).await;
+        assert!(
+            refused.message.contains("`request_id`"),
+            "{}",
+            refused.message
+        );
+    }
+}
+
+/// A client drops the request id for a daemon that does not know it, and knows
+/// that daemon by this refusal: the sentence of today's daemon for a parameter
+/// it lacks is the one an older daemon has for `request_id`.
+#[tokio::test]
+async fn a_refused_unknown_parameter_reads_as_lacking_it() {
+    let slice = Slice::wired(|_| {});
+    let mut conn = slice.connect().await;
+    let mut request = requested_invitation("mp-1");
+    request["later_field"] = json!("x");
+
+    let refused = call_err(&mut conn, "send.invite", request).await;
+
+    let lacks = |param| mp_client::session::lacks_param(&refused.message, "send.invite", param);
+    assert!(lacks("later_field"), "{}", refused.message);
+    assert!(!lacks("request_id"), "{}", refused.message);
+    assert_eq!(invitations(&slice), 0);
+}
+
+/// An invitation every recipient was refused reached nobody, so the corrected
+/// form is sent under the same id.
+#[tokio::test]
+async fn an_invitation_that_reached_nobody_goes_out_once_its_address_is_corrected() {
+    let slice = Slice::wired(refusing_the_rejected_recipient);
+    let mut conn = slice.connect().await;
+    let mut mistyped = requested_invitation("mp-1");
+    mistyped["to"] = json!(fixture::REJECTED);
+    let first = run_operation(&mut conn, "send.invite", mistyped).await;
+    assert_eq!(
+        first["result"]["recipients"][0]["delivered"], false,
+        "{first}"
+    );
+    assert_eq!(invitations(&slice), 0);
+
+    let corrected = run_operation(&mut conn, "send.invite", requested_invitation("mp-1")).await;
+    assert_eq!(
+        corrected["result"]["recipients"][0]["delivered"], true,
+        "{corrected}"
+    );
+    assert_eq!(invitations(&slice), 1);
+}
+
 // ---------------------------------------------------------------------------
 // 4. `send.approved`
 // ---------------------------------------------------------------------------
@@ -2340,6 +2522,40 @@ fn mp_event_create_by_mail_sends_the_invitation_on_the_wire() {
         "ROLE=3DREQ-PARTICIPANT;RSVP=3DTRUE:mailto:carol@example.com\r\n",
     ] {
         assert!(invitation.contains(line), "{line:?} in:\n{invitation}");
+    }
+}
+
+/// `mp event create` by mail run again with the transaction id of the first run
+/// mails nothing more and reports what the first run did.
+#[test]
+fn mp_event_create_by_mail_rerun_with_its_transaction_id_mails_once() {
+    let slice = Slice::wired(|_| {});
+    let create = [
+        "event",
+        "create",
+        "-A",
+        fixture::ACCOUNT,
+        "--to",
+        fixture::TO,
+        "--summary",
+        "Planning",
+        "--start",
+        "2026-07-20T14:00:00Z",
+        "--duration",
+        "1h",
+        "--transaction-id",
+        "mp-rerun",
+        "-y",
+    ];
+    for run in ["first", "rerun"] {
+        let out = slice.routed(&create);
+        assert_eq!(out.status.code(), Some(0), "{run}: {}", stderr(&out));
+        assert!(
+            stdout(&out).contains(fixture::TO),
+            "{run}: {}",
+            stdout(&out)
+        );
+        assert_eq!(invitations(&slice), 1, "{run}");
     }
 }
 

@@ -173,7 +173,7 @@ The type blocks in this document are for reading, and the generated files are th
 | `invite_source_open` | `account`, `row_id` (an invitation mail's) | `EditorLaunch`; `not_found` when the row has no `invite.ics` |
 | `invite_get` | `account`, `row_id` | `InviteCard` (the event and its server `event_id`), or `null` for a message with no invitation |
 | `invite_refusal` | `account` | `InviteRefusal` |
-| `send_invite` | `account`, `subject`, `start`, `to?`, `cc?`, `end?`, `duration?`, `location?`, `description?` | `{ operation_id }` |
+| `send_invite` | `account`, `subject`, `start`, `to?`, `cc?`, `end?`, `duration?`, `location?`, `description?`, `request_id?` | `{ operation_id }` |
 | `calendar_reminders` | none | `CalendarReminder[]`, the reminders that fired and wait |
 | `reminder_dismiss` | `account`, `event` | nothing; the daemon publishes `calendar.reminders_changed` |
 | `reminder_snooze` | `account`, `event`, `minutes` | nothing; the daemon publishes `calendar.reminders_changed` |
@@ -421,6 +421,7 @@ An `imap` account answers `refusal: null` without that call, and an unknown one 
 
 `send_invite` is `mp event create` on an account without a server calendar: `send.invite` builds the `VEVENT` and the iMIP message and submits it through the durable outbox, awaited as `kind: "send_invite"` with a `SendOutcome`.
 The layer sends only the fields that are not empty, and never `uid`, `signature` or a hold: the daemon mints the UID, and `send.invite` takes no hold.
+`request_id` is the form's id, under which the daemon mails the invitation once; a daemon that does not know the parameter is asked again without it.
 The daemon's refusals are the CLI's (`An invitation needs a summary`), so the three a form can check are checked before the call, in the form's words and in the daemon's order: "An invitation needs a subject", "An invitation needs a start", "An invitation needs at least one recipient in To or Cc".
 Any other refusal, the Graph one first of all, comes back as a `protocol` error whose message is the daemon's sentence alone, with its code.
 

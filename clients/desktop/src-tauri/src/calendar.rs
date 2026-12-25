@@ -57,6 +57,7 @@ use serde_json::json;
 use tauri::{AppHandle, State};
 
 use mp_client::queries;
+use mp_client::session::lacks_param;
 use mp_protocol::calendar::{
     CalendarFreeBusyParams, CalendarFreeBusyResult, CalendarInfo, CalendarViewParams,
     CalendarViewResult, EventCancelParams, EventCreateParams, EventCreateStarted,
@@ -513,6 +514,8 @@ pub struct InviteFields {
     pub duration: Option<String>,
     pub location: Option<String>,
     pub description: Option<String>,
+    /// The form's id for the invitation, under which the daemon mails it once.
+    pub request_id: Option<String>,
 }
 
 /// The `send.invite` parameters for `fields`, or the form's sentence for
@@ -549,6 +552,7 @@ pub fn invite_params(account: &str, fields: &InviteFields) -> Result<serde_json:
         ("duration", filled(&fields.duration)),
         ("location", filled(&fields.location)),
         ("description", filled(&fields.description)),
+        ("request_id", filled(&fields.request_id)),
     ] {
         if let Some(value) = value {
             params[key] = json!(value);
@@ -560,23 +564,31 @@ pub fn invite_params(account: &str, fields: &InviteFields) -> Result<serde_json:
 /// Send a new invitation from `account`, awaited as `send_invite`, whose
 /// `result` is a `SendOutcome`. What the form can check is refused before
 /// the call ([`invite_params`]); a daemon refusal comes back as its own
-/// sentence, the Graph one first of all.
+/// sentence, the Graph one first of all. A daemon that does not know the
+/// request id is asked again without it, and mails as it always did.
 pub fn send_invite_on(
     session: &SessionHandle,
     door: &Door,
     account: &str,
     fields: &InviteFields,
 ) -> Result<OperationStarted, GuiError> {
-    let params = invite_params(account, fields)?;
-    let operation_id = session
-        .start_operation(
+    let start = |fields: &InviteFields| {
+        session.start_operation(
             door,
             "send.invite",
-            params,
+            invite_params(account, fields)?,
             PendingKind::SendInvite,
             INVITE_START_BUDGET,
         )
-        .map_err(daemon_sentence)?;
+    };
+    let operation_id = match start(fields) {
+        Err(e) if lacks_param(e.message(), "send.invite", "request_id") => start(&InviteFields {
+            request_id: None,
+            ..fields.clone()
+        }),
+        answer => answer,
+    }
+    .map_err(daemon_sentence)?;
     Ok(OperationStarted { operation_id })
 }
 
@@ -621,6 +633,7 @@ pub async fn send_invite(
     duration: Option<String>,
     location: Option<String>,
     description: Option<String>,
+    request_id: Option<String>,
 ) -> Result<OperationStarted, GuiError> {
     let fields = InviteFields {
         subject,
@@ -631,6 +644,7 @@ pub async fn send_invite(
         duration,
         location,
         description,
+        request_id,
     };
     with_door(&session, move |session, door| {
         send_invite_on(session, door, &account, &fields)
@@ -1509,7 +1523,14 @@ mod tests {
         let err = send_invite_on(&session, &door, "work", &open_ended).expect_err("no end");
         assert_eq!(err.message(), "An invite needs --end or --duration");
         assert_eq!(f.operation_count(), 0);
-        let started = send_invite_on(&session, &door, "work", &fields()).expect("started");
+        let named = InviteFields {
+            request_id: Some("mp-1".into()),
+            ..fields()
+        };
+        let started = send_invite_on(&session, &door, "work", &named).expect("started");
+        let calls = f.calls();
+        let (_, sent) = calls.last().expect("called");
+        assert_eq!(sent["request_id"], "mp-1");
         assert_eq!(
             session.pending_kind(&started.operation_id),
             Some(PendingKind::SendInvite)

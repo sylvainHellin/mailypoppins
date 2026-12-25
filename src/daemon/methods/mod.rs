@@ -46,7 +46,8 @@ pub mod signature;
 pub mod state;
 pub mod sync;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use serde_json::Value;
 
@@ -247,6 +248,21 @@ pub fn register(dispatcher: &mut Dispatcher, shared: Shared) {
             registry: operations,
         }));
     }
+}
+
+/// The requests running now that a client may repeat, one lock per id.
+static REQUESTS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
+
+/// The lock of the request `id`, dropping those nobody holds: a repeat that
+/// comes while the first still waits for its server looks for what the first
+/// did only once that one has settled.
+fn request_lock(id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let mut locks = REQUESTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+    Arc::clone(locks.entry(id.to_string()).or_default())
 }
 
 /// A required string parameter, or `-32602` naming it.

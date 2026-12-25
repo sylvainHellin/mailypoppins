@@ -213,6 +213,11 @@ fn drafts_of(drafts: &Path, key: &str) -> Result<Vec<EmailDraft>> {
     if let Some(path) = key.strip_prefix("path:") {
         return Ok(read_if_there(Path::new(path))?.into_iter().collect());
     }
+    // A message built from no draft, an invitation among them, is kept under a
+    // key of its own.
+    if !key.starts_with("id:") {
+        return Ok(Vec::new());
+    }
     let entries = match std::fs::read_dir(drafts) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

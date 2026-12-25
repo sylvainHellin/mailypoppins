@@ -486,7 +486,7 @@ const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
         The flags that need a server calendar (<code>--calendar</code>,
         <code>--optional</code>, <code>--room</code>, <code>--teams</code>,
         <code>--reminder</code>, <code>--no-reminder</code>, <code>--show-as</code>,
-        <code>--repeat</code>, <code>--transaction-id</code>, <code>--json</code>)
+        <code>--repeat</code>, <code>--json</code>)
         are refused here, and the invitation-by-mail flags (<code>--cc</code>,
         <code>--uid</code>, <code>--sequence</code>, <code>-s</code>,
         <code>--no-signature</code>, <code>-y</code>) on an account with one.
@@ -498,6 +498,12 @@ const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
         <code>--start 2026-12-24 --end 2027-01-08</code> covers 24 December
         through 8 January; the invitation carries the day after as its
         exclusive <code>DTEND</code>, as RFC 5545 requires.
+      </p>
+      <p>
+        When the daemon did not answer whether the invitation went out, the
+        command prints an id; run it again with
+        <code>--transaction-id</code> and that id, and the invitation is
+        mailed at most once.
       </p>
       <p>
         To change an invitation already sent, create it again with

@@ -1095,8 +1095,8 @@ to create: the command previews an iMIP invitation (METHOD:REQUEST) to the
 --to and --cc attendees, asks unless --yes, and mails it, the summary as its
 subject and the description as its body. The preview's UID with --uid and a
 higher --sequence re-sends it as an update. --calendar, --optional, --room,
---teams, --reminder, --show-as, --repeat, --transaction-id and --json need a
-server calendar; the invitation-by-mail flags need an account without one.
+--teams, --reminder, --show-as, --repeat and --json need a server calendar; the
+invitation-by-mail flags need an account without one.
 
 WHEN is a time read in --zone (2026-11-18T14:00), a time with an offset
 (2026-11-18T14:00:00+01:00), or a bare date (2026-11-18) for an all-day event,
@@ -1109,8 +1109,8 @@ month (default its day of the month), and --until DATE or --count N for its
 end (default none). A yearly series falls on the start's day and month.
 
 The command prints the create's transaction id when it cannot confirm the
-event; rerun it with --transaction-id and the server creates the event at
-most once.
+event or the invitation; rerun it with --transaction-id and the event is
+created, or the invitation mailed, at most once.
 
 Examples:
   mp event create -A evoqs --summary Standup --start 2026-11-23T09:00 --duration 15m --repeat weekly --on MO,WE,FR --until 2026-12-18
@@ -1512,7 +1512,7 @@ struct CreateFlags {
     /// oof, working-elsewhere
     #[arg(long, value_name = "WORD")]
     show_as: Option<String>,
-    /// The id of an earlier run of this create, which the server makes once
+    /// The id of an earlier run of this create, which is then made or mailed once
     #[arg(long, value_name = "ID")]
     transaction_id: Option<String>,
     #[command(flatten)]
@@ -1587,7 +1587,6 @@ impl CreateFlags {
             (self.reminder.is_some(), "--reminder"),
             (self.no_reminder, "--no-reminder"),
             (self.show_as.is_some(), "--show-as"),
-            (self.transaction_id.is_some(), "--transaction-id"),
             (self.repeat.repeat.is_some(), "--repeat"),
             (json, "--json"),
         ]
@@ -2277,11 +2276,16 @@ fn handed_back<'a>(terminal: bool, decorated: &'a str, value: &'a str) -> &'a st
 /// Both sides validate through one [`mailypoppins::invite::plan_invite`], so
 /// the refusals arrive in the order the user has always met them in and the
 /// Graph refusal (`ANO-4`) is made before anything is previewed.
+///
+/// The invitation goes out under a request id, `transaction_id` or one minted
+/// here, which a run that lost the daemon's answer names as `event.create`'s
+/// does ([`routed_event_create`]), so a rerun with it mails nothing twice.
 async fn run_send_invite(
     account_config: &mailypoppins::config::AccountConfig,
     signature: serde_json::Value,
     request: mailypoppins::invite::InviteRequest,
     uid: Option<&str>,
+    transaction_id: Option<&str>,
     yes: bool,
 ) -> Result<()> {
     let plan = mailypoppins::invite::plan_invite(account_config, &request, uid)?;
@@ -2342,19 +2346,55 @@ async fn run_send_invite(
         params["all_day"] = serde_json::json!(all_day);
     }
     params = with_params(params, signature);
+    let request_id = transaction_id.map_or_else(mp_core::request_id::mint, str::to_string);
+    params["request_id"] = serde_json::json!(request_id);
+    let mut next =
+        format!("rerun with --transaction-id {request_id} to mail the invitation at most once");
 
     daemon_call(&mut connection, "state.bootstrap", serde_json::json!({})).await;
-    let started = daemon_try_call(&mut connection, "send.invite", params)
-        .await
-        .map_err(|e| refusal(&account_config.name, e))?;
-    let operation = wire_str(&started["operation_id"]).to_string();
-    let outcome: mp_protocol::send::SendOutcome =
-        match await_operation(&mut connection, &operation, |_| {}).await {
-            Settled::Done(result) => {
-                serde_json::from_value(result).context("reading the daemon's send.invite answer")?
+    let started = loop {
+        let answer = connection
+            .call_awaiting_open("send.invite", params.clone(), DAEMON_TIMEOUT, note_opening)
+            .await;
+        match answer {
+            Ok(started) => break started,
+            // A daemon from before the request id mails without one, so a
+            // rerun would mail again.
+            Err(mp_client::ClientError::Rpc(error))
+                if params.get("request_id").is_some()
+                    && mp_client::session::lacks_param(
+                        &error.message,
+                        "send.invite",
+                        "request_id",
+                    ) =>
+            {
+                params
+                    .as_object_mut()
+                    .expect("built as an object above")
+                    .remove("request_id");
+                let outbox =
+                    mp_core::mp_command::here(&["outbox", "list", "-A", &account_config.name]);
+                next = format!(
+                    "the invitation may already have gone out: check `{outbox}` and the Sent \
+                     mailbox before sending it again"
+                );
             }
-            Settled::Failed(message) => return Err(anyhow!("{message}")),
-        };
+            Err(mp_client::ClientError::Rpc(error)) => {
+                return Err(refusal(&account_config.name, error))
+            }
+            Err(e) => mailypoppins::daemon::client::went_away(&format!("send.invite: {e}"), &next),
+        }
+    };
+    let outcome: mp_protocol::send::SendOutcome = match connection.settle(&started).await {
+        Ok(Settled::Done(result)) => {
+            serde_json::from_value(result).context("reading the daemon's send.invite answer")?
+        }
+        Ok(Settled::Failed(message)) => return Err(anyhow!("{message}")),
+        Err(_) => mailypoppins::daemon::client::went_away(
+            "the connection closed before the invitation was confirmed",
+            &next,
+        ),
+    };
 
     for recipient in &outcome.recipients {
         if recipient.delivered {
@@ -9180,6 +9220,7 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
                             signature_params(mail.no_signature, mail.signature.as_deref()),
                             event.invite_request()?,
                             mail.uid.as_deref(),
+                            event.transaction_id.as_deref(),
                             mail.yes,
                         )
                         .await?;

@@ -345,6 +345,13 @@ pub fn refusal(error: &anyhow::Error) -> Option<&RpcError> {
         .map(|refused| &refused.error)
 }
 
+/// Whether `message` is a daemon's refusal of `param` because its `method` does
+/// not know it: a daemon from before the parameter existed, which started
+/// nothing, so the caller may ask again without it.
+pub fn lacks_param(message: &str, method: &str, param: &str) -> bool {
+    message.contains(&format!("{method} has no {param} parameter"))
+}
+
 /// How the binary opens the first connection, and how it opens a replacement.
 ///
 /// Two function pointers rather than a trait: both are plain `async fn`s of

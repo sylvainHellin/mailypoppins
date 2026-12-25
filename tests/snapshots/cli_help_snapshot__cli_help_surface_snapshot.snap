@@ -1153,7 +1153,7 @@ Options:
       --reminder <MIN>       Minutes before the start the reminder fires (default the mailbox's)
       --no-reminder          No reminder
       --show-as <WORD>       How the time shows to others: free, tentative, busy (the default), oof, working-elsewhere
-      --transaction-id <ID>  The id of an earlier run of this create, which the server makes once
+      --transaction-id <ID>  The id of an earlier run of this create, which is then made or mailed once
       --repeat <FREQ>        Repeat the event as a series [possible values: daily, weekly, monthly, yearly]
   -A, --account <ACCOUNT>    Account to use
       --every <N>            Every N days, weeks, months or years (default 1)
@@ -1178,8 +1178,8 @@ to create: the command previews an iMIP invitation (METHOD:REQUEST) to the
 --to and --cc attendees, asks unless --yes, and mails it, the summary as its
 subject and the description as its body. The preview's UID with --uid and a
 higher --sequence re-sends it as an update. --calendar, --optional, --room,
---teams, --reminder, --show-as, --repeat, --transaction-id and --json need a
-server calendar; the invitation-by-mail flags need an account without one.
+--teams, --reminder, --show-as, --repeat and --json need a server calendar; the
+invitation-by-mail flags need an account without one.
 
 WHEN is a time read in --zone (2026-11-18T14:00), a time with an offset
 (2026-11-18T14:00:00+01:00), or a bare date (2026-11-18) for an all-day event,
@@ -1192,8 +1192,8 @@ month (default its day of the month), and --until DATE or --count N for its
 end (default none). A yearly series falls on the start's day and month.
 
 The command prints the create's transaction id when it cannot confirm the
-event; rerun it with --transaction-id and the server creates the event at
-most once.
+event or the invitation; rerun it with --transaction-id and the event is
+created, or the invitation mailed, at most once.
 
 Examples:
   mp event create -A evoqs --summary Standup --start 2026-11-23T09:00 --duration 15m --repeat weekly --on MO,WE,FR --until 2026-12-18
