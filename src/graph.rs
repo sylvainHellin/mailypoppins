@@ -7763,4 +7763,90 @@ mod tests {
             .unwrap_err();
         assert!(format!("{err:#}").contains("L0/L1/L2/L3/L4"), "{err:#}");
     }
+
+    /// Repro (state-machine audit): a queued delete, which is what the TUI
+    /// and the desktop app send, removes the row with no rollback and leaves
+    /// a refusal to "the next sync refetching the UID". A Graph quick pass
+    /// asks for what changed since the last one, and a message whose delete
+    /// was refused did not change.
+    #[test]
+    fn a_message_whose_queued_delete_was_refused_is_back_after_the_next_pass() {
+        use crate::pending_ops::{self, OpExecutor, Runner};
+
+        struct Refusing;
+        impl OpExecutor for Refusing {
+            async fn execute(&mut self, _op: &crate::ops::ServerOp) -> Result<()> {
+                Err(anyhow!("HTTP 403 Forbidden: ErrorAccessDenied"))
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(tmp.path().join("store.sqlite3")).unwrap();
+        let blobs = crate::store::BlobStore::new(tmp.path().join("blobs"));
+        let inbox = sync_target(MailboxRole::Inbox, "Inbox");
+        let on_server = || {
+            vec![
+                received("<contract@x>", "2026-08-06T02:00:00Z"),
+                received("<other@x>", "2026-08-06T01:00:00Z"),
+            ]
+        };
+        let held = |store: &crate::store::Store| {
+            crate::store::read::list_mailbox(store, "acct", "inbox")
+                .unwrap()
+                .iter()
+                .any(|row| row.message_id.contains("contract@x"))
+        };
+        let whole = || whole_folder(&on_server());
+        sync_folder(&store, &blobs, &inbox, whole(), Some(7), on_server());
+        let row = crate::store::read::list_mailbox(&store, "acct", "inbox")
+            .unwrap()
+            .into_iter()
+            .find(|row| row.message_id.contains("contract@x"))
+            .expect("the contract was synced");
+
+        pending_ops::apply_delete(
+            &store,
+            &blobs,
+            "acct",
+            row.id,
+            crate::ops::ServerOp::Delete {
+                message_id: "<contract@x>".into(),
+                source_mailbox: "Inbox".into(),
+                copy: None,
+                graph_copy: None,
+            },
+            Runner::Drain,
+        )
+        .unwrap()
+        .expect("the delete is queued");
+        let start = 1_900_000_000;
+        for attempt in 0..pending_ops::MAX_ATTEMPTS {
+            futures::executor::block_on(pending_ops::drain(
+                &store,
+                &blobs,
+                "acct",
+                &mut Refusing,
+                start + attempt * 900,
+            ))
+            .unwrap();
+        }
+        assert_eq!(
+            pending_ops::failed_ops(&store, "acct").unwrap().len(),
+            1,
+            "the delete was refused for good"
+        );
+
+        // The next quick passes: nothing in the folder changed.
+        for _ in 0..3 {
+            sync_folder(&store, &blobs, &inbox, changes(&[]), Some(7), Vec::new());
+        }
+        let after_quick = held(&store);
+        sync_folder(&store, &blobs, &inbox, whole(), Some(7), on_server());
+        assert!(
+            after_quick,
+            "the server still holds the message, the store does not, and three quick passes \
+             left it so (a full listing brings it back: {})",
+            held(&store)
+        );
+    }
 }
