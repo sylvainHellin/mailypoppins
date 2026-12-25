@@ -847,6 +847,49 @@ async fn a_recurring_create_answers_the_series() {
     );
 }
 
+/// A retry that turned the repetition off is refused with the series left as
+/// it is: a patch without a rule keeps the old one, and would report a
+/// single event while the series still repeats.
+#[tokio::test]
+async fn a_create_retried_without_its_repetition_is_refused() {
+    let server = Server::default();
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let mut input = EventInput::new(
+        "Standup",
+        EventTime::timed(
+            at(2026, 12, 22, 2, 0),
+            at(2026, 12, 22, 2, 30),
+            "Europe/Berlin",
+        )
+        .unwrap(),
+    );
+    input.recurrence = Some(crate::calendar_model::Recurrence {
+        frequency: crate::calendar_model::Frequency::Daily,
+        interval: 1,
+        weekdays: Vec::new(),
+        day_of_month: None,
+        week_index: None,
+        month: None,
+        first_day_of_week: None,
+        start: None,
+        until: None,
+        count: Some(3),
+    });
+    backend
+        .create_event(&calendar, &input, "tx-1")
+        .await
+        .unwrap();
+    let made = server.state().resources.clone();
+    input.recurrence = None;
+    let refused = backend
+        .create_event(&calendar, &input, "tx-1")
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("repeating event"), "{refused}");
+    assert_eq!(server.state().resources, made);
+}
+
 /// An update reads the resource, writes the change over the etag it read,
 /// and answers what the server then holds: one occurrence through its
 /// override, the whole series as the series.

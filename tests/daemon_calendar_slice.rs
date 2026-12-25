@@ -2425,6 +2425,46 @@ async fn a_recurring_create_makes_a_series_the_sync_fills() {
     assert_eq!(listed.len(), 2, "{listed:?}");
 }
 
+/// A retry that turned the repetition or the online meeting off is refused
+/// and says so: nothing takes either back from the event the first try made,
+/// and an answer of success would hide that it still repeats.
+#[tokio::test]
+async fn a_retry_that_drops_the_repetition_or_the_online_meeting_is_refused() {
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+    let mut offline = meeting_input();
+    offline["online_meeting"] = false.into();
+    for (tx, first, retry, why) in [
+        (
+            "tx-rule",
+            meeting_input_with_rule(),
+            meeting_input(),
+            "repeating event",
+        ),
+        ("tx-teams", meeting_input(), offline, "online meeting"),
+    ] {
+        let made = run_operation(
+            &mut conn,
+            "event.create",
+            json!({"account": SERVER, "event": first, "transaction_id": tx}),
+        )
+        .await;
+        succeeded(&made);
+        let before = writes(&slice).len();
+        let status = run_operation(
+            &mut conn,
+            "event.create",
+            json!({"account": SERVER, "event": retry, "transaction_id": tx}),
+        )
+        .await;
+        assert_eq!(status["state"], "failed", "{tx}: {status}");
+        let message = status["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(why), "{tx}: {status}");
+        assert_eq!(writes(&slice).len(), before, "{tx}: nothing was written");
+    }
+}
+
 fn meeting_input_with_rule() -> Value {
     let mut input = meeting_input();
     input["recurrence"] = json!({"frequency": "weekly", "interval": 1, "count": 3});

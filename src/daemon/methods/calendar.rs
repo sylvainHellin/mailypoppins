@@ -177,8 +177,9 @@ use mp_protocol::send::RecipientOutcome;
 use mp_protocol::RpcError;
 
 use crate::calendar_backend::{
-    backend_for, calendar_features, choose_backend, has_backend, preflight_scope, AccountBackend,
-    BackendChoice, CalendarBackend, CalendarBackendError, OwedItip, Response, Written,
+    backend_for, calendar_features, choose_backend, has_backend, preflight_scope, retry_patch,
+    AccountBackend, BackendChoice, CalendarBackend, CalendarBackendError, OwedItip, Response,
+    Written,
 };
 use crate::calendar_model::{
     window_for, Calendar, CalendarFeature, Event as CachedEvent, EventKind,
@@ -2358,7 +2359,7 @@ fn made_elsewhere(store: &Store, account: &str, event: &CachedEvent) -> Calendar
 
 /// A new event: the one the cache already holds under the transaction id
 /// when it matches the input, that one patched with the input's fields when
-/// the retry changed them, else the server's answer to the create; a written
+/// the retry changed them (refused when no patch can: [`retry_patch`]), else the server's answer to the create; a written
 /// event goes into the cache before the sync that confirms it. A recurring
 /// input is a series, found by its master and written into the series cache,
 /// whose occurrences the sync brings.
@@ -2402,6 +2403,13 @@ async fn create(work: CreateWork, handle: OperationHandle) {
                 return Err(made_elsewhere(&store, &account.name, event));
             }
         }
+        let patch = match &made {
+            Some((event, false)) => {
+                let repeats = event.kind == EventKind::SeriesMaster;
+                Some(retry_patch(&calendar, Some(event), repeats, &input)?)
+            }
+            _ => None,
+        };
         let connect = || async {
             backend_for(&account).await?.ok_or_else(|| {
                 CalendarBackendError::from(anyhow::anyhow!(
@@ -2440,10 +2448,10 @@ async fn create(work: CreateWork, handle: OperationHandle) {
         // backend adopts it on Graph's ErrorDuplicateTransactionId; one that
         // did not, and whose invitation no outbox row holds, creates it
         // again, which adopts the event and owes the invitation anew.
-        let written = match &made {
-            Some((event, false)) => {
+        let written = match (&made, &patch) {
+            (Some((event, _)), Some(patch)) => {
                 backend
-                    .update_event(&event.calendar, &event.id, &input.as_patch())
+                    .update_event(&event.calendar, &event.id, patch)
                     .await
             }
             _ => backend.create_event(&calendar, &input, &tx).await,

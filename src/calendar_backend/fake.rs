@@ -1076,7 +1076,9 @@ impl CalendarBackend for FakeCalendarBackend {
             match made {
                 Some((at, true)) => Some(state.series[at].clone()),
                 Some((at, false)) => {
-                    let series = state.patch_series(at, &input.as_patch())?;
+                    let made = Written::Series(Box::new(state.series[at].clone()));
+                    let patch = made.retry_patch(calendar, input)?;
+                    let series = state.patch_series(at, &patch)?;
                     state.transactions.insert(
                         transaction_id.to_string(),
                         (series.master_id.clone(), input.clone()),
@@ -1130,7 +1132,8 @@ impl CalendarBackend for FakeCalendarBackend {
             match earlier {
                 Some((event, true)) => event,
                 Some((mut event, false)) => {
-                    apply_patch(&mut event, &input.as_patch());
+                    let made = Written::Event(Box::new(event.clone()));
+                    apply_patch(&mut event, &made.retry_patch(calendar, input)?);
                     state.events.retain(|known| known.id != event.id);
                     state.changes.push(event.id.clone());
                     state.events.push(event.clone());

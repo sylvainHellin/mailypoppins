@@ -421,6 +421,7 @@ async fn a_changed_replay_of_a_transaction_patches_the_event_it_made() {
             status(400, &duplicate.to_string()),
         )
         .route(&format!("{BASE}/me/events/"), ok(&created("AAMk/first=")))
+        .route(&format!("{BASE}/me/events/"), ok(&created("AAMk/first=")))
         .route(
             &format!("{BASE}/me/calendars/"),
             status(400, r#"{"error":{"code":"ErrorInvalidRequest"}}"#),
@@ -441,10 +442,12 @@ async fn a_changed_replay_of_a_transaction_patches_the_event_it_made() {
     assert_eq!(event.calendar, "cal");
 
     let sent = backend.fetch.sent();
-    assert_eq!(sent.len(), 2);
+    assert_eq!(sent.len(), 3);
     assert_eq!(sent[0].method, "POST");
-    assert_eq!(sent[1].method, "PATCH");
+    assert_eq!(sent[1].method, "GET");
     assert_eq!(sent[1].url, format!("{BASE}/me/events/AAMk%2Ffirst="));
+    assert_eq!(sent[2].method, "PATCH");
+    assert_eq!(sent[2].url, format!("{BASE}/me/events/AAMk%2Ffirst="));
     let mut expected = sent[0].body.clone().unwrap();
     let fields = expected.as_object_mut().unwrap();
     fields.remove("transactionId");
@@ -456,9 +459,9 @@ async fn a_changed_replay_of_a_transaction_patches_the_event_it_made() {
     ] {
         fields.insert(key.into(), value);
     }
-    assert_eq!(sent[1].body, Some(expected));
+    assert_eq!(sent[2].body, Some(expected));
     assert_eq!(
-        sent[1].body.as_ref().unwrap()["location"],
+        sent[2].body.as_ref().unwrap()["location"],
         json!({"displayName": "Room 2"})
     );
 
@@ -525,6 +528,42 @@ fn series_answer(id: &str) -> String {
         },
     })
     .to_string()
+}
+
+/// A replay that turned the repetition or the online meeting off is refused
+/// before anything is patched: a patch without them leaves both as they are.
+#[tokio::test]
+async fn a_replay_that_drops_the_repetition_or_the_online_meeting_is_refused() {
+    let duplicate = json!({"error": {
+        "code": "ErrorDuplicateTransactionId",
+        "message": "used already",
+        "@event.existingEventId": "AAMk-first",
+    }});
+    let mut online: serde_json::Value = serde_json::from_str(&created("AAMk-first")).unwrap();
+    online["isOnlineMeeting"] = json!(true);
+    for (held, why) in [
+        (series_answer("AAMk-first"), "repeating event"),
+        (online.to_string(), "online meeting"),
+    ] {
+        let fetch = ScriptedFetch::default()
+            .route(
+                &format!("{BASE}/me/calendars/"),
+                status(400, &duplicate.to_string()),
+            )
+            .route(&format!("{BASE}/me/events/"), ok(&held))
+            .route(&format!("{BASE}/me/events/"), ok(&held));
+        let backend = GraphCalendarBackend::with_fetch("evoqs", fetch);
+        let refused = backend
+            .create_event(
+                &calendar("cal", true),
+                &EventInput::new("Project review", berlin(10, 11)),
+                "tx-1",
+            )
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains(why), "{refused}");
+        assert!(!backend.fetch.sent().iter().any(|r| r.method == "PATCH"));
+    }
 }
 
 /// Each pattern the form writes goes out as Graph's `patternedRecurrence`

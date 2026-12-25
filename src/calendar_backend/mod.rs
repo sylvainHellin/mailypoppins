@@ -147,6 +147,51 @@ impl Written {
             }
         }
     }
+
+    /// The patch that makes what a first try of a create made in `calendar`
+    /// match its changed retry ([`retry_patch`]).
+    pub fn retry_patch(
+        &self,
+        calendar: &Calendar,
+        input: &EventInput,
+    ) -> BackendResult<EventPatch> {
+        match self {
+            Written::Event(event) => retry_patch(calendar, Some(event), false, input),
+            Written::Series(series) => retry_patch(calendar, series.master.as_deref(), true, input),
+        }
+    }
+}
+
+/// The patch that makes `made`, which a first try of a create left in
+/// `calendar` (`repeats`: as a series), match its changed retry, or a refusal
+/// when the retry turned off what no patch takes back: the repetition of a
+/// series, and an online meeting. The patch would leave either as it is and
+/// answer as if the retry had been done.
+///
+/// Only a calendar that offers online meetings can have made one for the
+/// first try; elsewhere the flag comes from a link the event carries.
+pub fn retry_patch(
+    calendar: &Calendar,
+    made: Option<&Event>,
+    repeats: bool,
+    input: &EventInput,
+) -> BackendResult<EventPatch> {
+    let online = !calendar.online_meeting_providers.is_empty()
+        && made.is_some_and(|event| event.is_online_meeting);
+    let kept = if repeats && input.recurrence.is_none() {
+        "as a repeating event"
+    } else if online && !input.online_meeting {
+        "with an online meeting"
+    } else {
+        return Ok(input.as_patch());
+    };
+    let summary = made.map_or(input.summary.as_str(), |event| event.summary.as_str());
+    Err(anyhow!(
+        "{summary} is already in the calendar {} {kept}: the first try made it. Change or delete \
+         it there",
+        calendar.name
+    )
+    .into())
 }
 
 /// An iTIP message a write owes somebody that the account's server does not

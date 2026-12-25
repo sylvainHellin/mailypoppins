@@ -472,9 +472,13 @@ impl<F: GraphFetch> GraphCalendarBackend<F> {
                  patching it with this create's fields",
                 self.account
             );
-            return self
-                .patch_event(&calendar.id, &existing, &input.as_patch())
-                .await;
+            let answer = self.fetch.get(&event_url(&existing, None), &[]).await?;
+            if !success(&answer) {
+                return Err(refused("new event", &answer));
+            }
+            let made = self.written(&calendar.id, "new event", &answer).await?;
+            let patch = made.retry_patch(calendar, input)?;
+            return self.patch_event(&calendar.id, &existing, &patch).await;
         }
         if !success(&answer) {
             return Err(refused("new event", &answer));

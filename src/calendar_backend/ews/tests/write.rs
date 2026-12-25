@@ -594,6 +594,30 @@ async fn a_retried_create_updates_the_event_its_first_try_made() {
     assert_eq!(sent[3], read_back(SINGLE_ID));
 }
 
+/// A retry that turned the repetition off is refused before any update: one
+/// without a rule keeps the old one.
+#[tokio::test]
+async fn a_retried_create_without_its_repetition_is_refused() {
+    let backend = backend(
+        ScriptedFetch::default()
+            .answer("FindItem", &found(&[MASTER_ID]))
+            .answer("GetItem", &get_item(&[MASTER])),
+    );
+    let refused = backend
+        .create_event(
+            &calendar(),
+            &EventInput::new("Review", berlin(8, 9)),
+            "tx-1",
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("repeating event"), "{refused}");
+    assert_eq!(
+        backend.fetch().sent(),
+        [earlier_try("tx-1"), read_back(MASTER_ID)]
+    );
+}
+
 /// A retried create whose first try made the event as asked answers that
 /// event as it is, so no attendee is sent an update for a change that is
 /// none.

@@ -148,9 +148,10 @@ impl EventInput {
     /// A field the input leaves out is cleared (location, description,
     /// attendees) or set to the server's default (busy, normal, proposals
     /// allowed), so a field the replay removed does not keep its old value.
-    /// Two stay as they are, since a patch cannot say them: a reminder left
-    /// to the mailbox default, and an online meeting, whose link no server
-    /// takes back.
+    /// Three stay as they are, since a patch cannot say them: a reminder left
+    /// to the mailbox default, a series' repetition, and an online meeting,
+    /// whose link no server takes back. A caller refuses the last two first
+    /// (`calendar_backend::retry_patch`).
     pub fn as_patch(&self) -> EventPatch {
         EventPatch {
             summary: Some(self.summary.clone()),

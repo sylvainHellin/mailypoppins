@@ -807,9 +807,8 @@ impl<F: EwsFetch> EwsCalendarBackend<F> {
                      updating it with this create's fields",
                     self.account
                 );
-                return self
-                    .update_item(&calendar.id, &existing, &input.as_patch())
-                    .await;
+                let patch = held.retry_patch(calendar, input)?;
+                return self.update_item(&calendar.id, &existing, &patch).await;
             }
         }
         let answer = self.call("CreateItem", &body).await?;
