@@ -7796,6 +7796,8 @@ mod smtp_durability_tests {
             }
             let built = build_from(&path);
             let row_id = outbox.enqueue(&built);
+            let queued = outbox.blobs.read(&outbox.row(row_id).raw_blob).unwrap();
+            assert!(String::from_utf8_lossy(&queued).contains("1000 EUR"));
             let waiting = Self {
                 outbox,
                 path,
